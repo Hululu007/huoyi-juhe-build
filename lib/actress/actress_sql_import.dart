@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:sqflite/sqflite.dart';
 
+import '../services/gzip_sniff.dart';
 import '../services/import_debug_log.dart';
 import '../services/import_failure_record.dart';
 import '../services/import_memory_pragmas.dart';
@@ -401,8 +402,10 @@ class ActressSqlImporter {
         }
       }
 
-      Stream<List<int>> byteStream = sqlFile.openRead();
-      if (isGz) byteStream = byteStream.transform(gzip.decoder);
+      // 解压按内容嗅探不按扩展名（gzip_sniff.dart）：名为
+      // .gz 实为明文、名为 .sql 实为 gzip，两种都照常导；
+      // 上面的后缀判断只作收件门槛，不作解压判据。
+      final byteStream = maybeGunzipStream(sqlFile.openRead());
       final lines = sqlTextLines(
         byteStream.map((chunk) {
           bytesRead += chunk.length;

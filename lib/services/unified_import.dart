@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'gzip_sniff.dart';
+
 /// 统一导入口的认库结果（2026-11-28 统一导入口批）：数据库管理
 /// 页只留一个导入入口，用户选哪份文件都由软件按内容认库、走
 /// 各自原有的导入路（校验、版本门、签名、落位语义一字不改，
@@ -93,7 +95,7 @@ class UnifiedImportSniffer {
   static const _sampleWindowBytes = 600;
 
   /// 库 format 标记嗅探（2026-11-29 瘦身批）：流式扫全文件
-  /// （.gz 流式解压、二进制 .db 按 latin1 字节扫），找
+  /// （gzip 按魔数嗅探流式解压、二进制 .db 按 latin1 字节扫），找
   /// schema_meta 的 format 值，命中回
   /// `actress_library_slim` / `actress_library`，扫不到回
   /// null。瘦身标记是完整标记的超集（后者是前者的子串），
@@ -106,10 +108,10 @@ class UnifiedImportSniffer {
     final file = File(path);
     if (!await file.exists() || await file.length() == 0) return null;
     try {
-      Stream<List<int>> stream = file.openRead();
-      if (path.toLowerCase().endsWith('.gz')) {
-        stream = stream.transform(gzip.decoder);
-      }
+      // 解压按内容嗅探不按扩展名（gzip_sniff.dart）：名为
+      // .gz 实为明文、名为 .sql 实为 gzip，两种形态都认得出
+      // format 标记（瘦身标记在 .dump 尾部，必须全程扫）。
+      final stream = maybeGunzipStream(file.openRead());
       const slimPattern = 'actress_library_slim';
       const fullPattern = 'actress_library';
       const tailKeep = 32;
@@ -135,9 +137,10 @@ class UnifiedImportSniffer {
       return UnifiedImportKind.unknown;
     }
     // 1. SQLite 文件头（.db 本体；.sql.gz 的头是 gzip 魔数，
-    //    不会撞）。
+    //    不会撞）。head 提到 try 外：1b 还要用它判 gzip 魔数。
+    var head = <int>[];
     try {
-      final head = await file.openRead(0, 16).fold<List<int>>(
+      head = await file.openRead(0, 16).fold<List<int>>(
         <int>[],
         (all, chunk) => all..addAll(chunk),
       );
@@ -155,13 +158,13 @@ class UnifiedImportSniffer {
     //     数据页里有 format 标记原文，按文本扫会把 .db.gz
     //     误判成 .sql.gz 送进 SQL 回放路（2026-11-29 瘦身
     //     批查实并修；完整库 .db.gz 此前同病、同样受益）。
-    //     只读解压流的头一小段，不整文件解压。
-    if (path.toLowerCase().endsWith('.gz')) {
+    //     只读解压流的头一小段，不整文件解压。gzip 只认魔数
+    //     不认后缀（2026-12-01 导入嗅探批）：压缩库改名叫
+    //     .sql 也走这一档，不再被后缀漏过送进文本扫。
+    if (hasGzipMagic(head)) {
       try {
         final buffer = <int>[];
-        await for (final chunk in file.openRead().transform(
-          gzip.decoder,
-        )) {
+        await for (final chunk in maybeGunzipStream(file.openRead())) {
           buffer.addAll(chunk);
           if (buffer.length >= _sqliteMagic.length) break;
         }
@@ -174,20 +177,18 @@ class UnifiedImportSniffer {
         // 解压流读不动：留给下面的文本扫按认不出处理。
       }
     }
-    // 2–5. 流式扫描（.gz 流式解压，解压失败按认不出）。
+    // 2–5. 流式扫描（gzip 按魔数嗅探流式解压，解压失败按认不出）。
     try {
-      return await _scanStream(file, isGz: path.toLowerCase().endsWith('.gz'));
+      return await _scanStream(file);
     } catch (_) {
       return UnifiedImportKind.unknown;
     }
   }
 
-  static Future<UnifiedImportKind> _scanStream(
-    File file, {
-    required bool isGz,
-  }) async {
-    Stream<List<int>> stream = file.openRead();
-    if (isGz) stream = stream.transform(gzip.decoder);
+  static Future<UnifiedImportKind> _scanStream(File file) async {
+    // 解压按内容嗅探不按扩展名：明文叫 .gz、压缩叫 .sql 的
+    // 改名文件与正名文件走同一条解压路（gzip_sniff.dart）。
+    final stream = maybeGunzipStream(file.openRead());
 
     const bundlePattern = 'bundle_manifest';
     // 站点单段靠 station_code / INSERT INTO stations 认；

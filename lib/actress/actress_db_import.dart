@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
+import '../services/gzip_sniff.dart';
 import '../services/import_failure_record.dart';
 import '../services/public_folder.dart';
 import 'actress_database.dart' show applyActressDbReadPragmas;
+import 'actress_db_kind.dart' show startsWithSqliteMagic;
 import 'actress_db_source.dart';
 import 'actress_generic_db.dart';
 import 'actress_library_version.dart';
@@ -342,15 +344,50 @@ class ActressDbImportService {
         error: '导入落点不可用，请稍后再试',
       );
     }
-    if (isSql) return _importSql(
-      sqlPath: localPath,
-      importedPath: importedPath,
-      closeDatabase: closeDatabase,
-      onProgress: onProgress,
-      isCancelled: isCancelled,
-      sourceName: sourceName,
-    );
-    if (isDbGz) {
+    // 分路改按内容不按后缀（2026-12-01 导入嗅探批）：后缀
+    // 只作上面的收件门槛——读文件头定路（gzip 先按魔数嗅
+    // 探解压看头）：解压后头是 SQLite 魔数走 .db 路（本体
+    // 直走 .db、压缩的先解压），其余走 SQL 路。明文叫
+    // .db.gz、二进制库叫 .sql、gzip 叫 .db 这类改名文件
+    // 不再被后缀送错路整单失败。嗅探本身失败（坏 gzip
+    // 等）时回落后缀分路，不让认路先于导入报错。
+    var routeDb = isDb || isDbGz;
+    var routeViaGz = isDbGz;
+    try {
+      final raf = await file.open();
+      List<int> rawHead;
+      try {
+        rawHead = await raf.read(2);
+      } finally {
+        await raf.close();
+      }
+      final gz = hasGzipMagic(rawHead);
+      final head = <int>[];
+      await for (final chunk in maybeGunzipStream(file.openRead())) {
+        head.addAll(chunk);
+        if (head.length >= 16) break;
+      }
+      if (startsWithSqliteMagic(head)) {
+        routeDb = true;
+        routeViaGz = gz;
+      } else if (head.isNotEmpty) {
+        routeDb = false;
+        routeViaGz = false;
+      }
+    } catch (_) {
+      // 回落后缀分路（routeDb/routeViaGz 保持初值）。
+    }
+    if (!routeDb) {
+      return _importSql(
+        sqlPath: localPath,
+        importedPath: importedPath,
+        closeDatabase: closeDatabase,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+        sourceName: sourceName,
+      );
+    }
+    if (routeViaGz) {
       return _importDbGz(
         gzPath: localPath,
         importedPath: importedPath,
@@ -385,8 +422,11 @@ class ActressDbImportService {
       if (staging.existsSync()) await staging.delete();
       final sink = staging.openWrite();
       try {
+        // 解压按内容嗅探不按扩展名（gzip_sniff.dart）：被
+        // 分路送进这条路的文件按内容定已是压缩库，嗅探再
+        // 兜一层，明文误入也不炸。
         await sink.addStream(
-          File(gzPath).openRead().transform(gzip.decoder),
+          maybeGunzipStream(File(gzPath).openRead()),
         );
       } finally {
         await sink.close();
