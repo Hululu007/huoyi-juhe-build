@@ -1631,6 +1631,124 @@ class SiteLibraryService {
   static const _bundledDirectStampKey =
       'site_library_bundled_direct_sha256_v1';
 
+  /// 站表索引缓存文件名（与包内资产内容戳绑定）。
+  static const _stationCacheFileName = 'stations_index.json';
+
+  /// 索引缓存格式版本：字段有增删就加一，旧缓存自动作废。
+  static const _stationCacheFormat = 2;
+
+  /// 读站表索引缓存（2026-12-01 快路）：资产内容戳对得上、且每站
+  /// 的代码文件都真在盘上，才认这份缓存；任一不满足就返回 false
+  /// 走完整解析重装（缓存坏/代码被清都自愈）。
+  Future<bool> _tryLoadStationCache(
+    Directory dir, {
+    required String assetSha,
+    required int sizeBytes,
+  }) async {
+    try {
+      final file = File('${dir.path}/$_stationCacheFileName');
+      if (!await file.exists()) return false;
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return false;
+      if (raw['format'] != _stationCacheFormat) return false;
+      if ('${raw['asset_sha256'] ?? ''}' != assetSha) return false;
+      final list = raw['stations'];
+      if (list is! List) return false;
+      final stations = <SiteLibraryStation>[];
+      for (final entry in list) {
+        if (entry is! Map) return false;
+        final station = _stationFromCache(entry);
+        final codePath = station.codeFilePath;
+        if (codePath != null && !await File(codePath).exists()) {
+          return false;
+        }
+        stations.add(station);
+      }
+      if (stations.isEmpty) return false;
+      _stations = stations;
+      _imported = true;
+      _bundledLoad = true;
+      _directBundledMode = true;
+      _libraryVersion = '${raw['version'] ?? ''}';
+      _libraryFileSizeBytes = sizeBytes;
+      _loadFailedWithLibraryOnDisk = false;
+      _loadRejectionReason = null;
+      _stamp = null;
+      await _assembleLiveSources();
+      unawaited(
+        ImportFailureStore.clearIfScope(ImportFailureStore.scopeBundledLoad),
+      );
+      AppLog.i('site-library', '站表索引缓存装载完成（${stations.length} 站）');
+      return true;
+    } catch (error) {
+      AppLog.w('site-library', '站表索引缓存读失败，回落全量解析', error: error);
+      return false;
+    }
+  }
+
+  /// 写站表索引缓存：失败只影响下次启动速度，不影响本次装载。
+  Future<void> _writeStationCache(
+    Directory dir,
+    String assetSha,
+    String version,
+    List<SiteLibraryStation> stations,
+  ) async {
+    try {
+      final payload = <String, Object?>{
+        'format': _stationCacheFormat,
+        'asset_sha256': assetSha,
+        'version': version,
+        'stations': [for (final station in stations) _stationToCache(station)],
+      };
+      await File(
+        '${dir.path}/$_stationCacheFileName',
+      ).writeAsString(jsonEncode(payload), flush: true);
+    } catch (error) {
+      AppLog.w('site-library', '站表索引缓存写失败（不影响本次装载）', error: error);
+    }
+  }
+
+  Map<String, Object?> _stationToCache(SiteLibraryStation station) => {
+    'sid': station.siteId,
+    'cid': station.canonId,
+    'n': station.name,
+    'k': station.kind,
+    'z': station.zone,
+    'ct': station.contentType,
+    'ad': station.isAdult ? 1 : 0,
+    'so': station.sortOrder,
+    'vn': station.verifyNote,
+    'fn': station.fileName,
+    'cs': station.codeSha256,
+    'cn': station.className,
+    'ja': station.jarAssetId,
+    'ex': station.ext,
+    'cp': station.codeFilePath,
+    'ep': station.extFilePath,
+  };
+
+  SiteLibraryStation _stationFromCache(Map<Object?, Object?> entry) {
+    String? textValue(Object? value) => value == null ? null : '$value';
+    return SiteLibraryStation(
+      siteId: '${entry['sid'] ?? ''}',
+      canonId: '${entry['cid'] ?? entry['sid'] ?? ''}',
+      name: '${entry['n'] ?? entry['sid'] ?? ''}',
+      kind: '${entry['k'] ?? ''}',
+      zone: '${entry['z'] ?? 'video'}',
+      contentType: textValue(entry['ct']),
+      isAdult: entry['ad'] == 1 || entry['ad'] == true,
+      sortOrder: (entry['so'] as num?)?.toInt() ?? 0,
+      verifyNote: textValue(entry['vn']),
+      fileName: textValue(entry['fn']),
+      codeSha256: textValue(entry['cs']),
+      className: textValue(entry['cn']),
+      jarAssetId: textValue(entry['ja']),
+      ext: textValue(entry['ex']),
+      codeFilePath: textValue(entry['cp']),
+      extFilePath: textValue(entry['ep']),
+    );
+  }
+
   /// 包内资产直读装载（2026-11-30 内置站可打开治本）：不经
   /// sqflite、不依赖盘上 site_library.db——直接解包内
   /// .sql.gz（[parseSiteLibrarySqlDump]，纯 Dart），按导入
@@ -1652,10 +1770,18 @@ class SiteLibraryService {
         data.lengthInBytes,
       );
       if (bytes.isEmpty) return false;
-      final dump = await parseSiteLibrarySqlDump(Stream.value(bytes));
-      final validated = validateSiteLibraryDumpRows(dump);
+      final assetSha = sha256.convert(bytes).toString();
       final dir = await _libraryDir();
       await dir.create(recursive: true);
+      // 缓存快路（2026-12-01）：包内 45MB 转储解析一次在真机要十几秒，
+      // 每次冷启都重来会让弹窗只好退化到「只有名字的名单」，点站打不开。
+      // 装载成功一次后把站表索引写盘（轻量 JSON，代码文件本来就在盘上），
+      // 之后冷启只读索引即可，几百毫秒装完。
+      if (await _tryLoadStationCache(dir, assetSha: assetSha, sizeBytes: bytes.length)) {
+        return true;
+      }
+      final dump = await parseSiteLibrarySqlDump(Stream.value(bytes));
+      final validated = validateSiteLibraryDumpRows(dump);
       final codeBySite = {
         for (final row in dump.codeRows) '${row['site_id']}': row,
       };
@@ -1672,6 +1798,9 @@ class SiteLibraryService {
           await _materializeStation(dir, row, codeBySite['${row['site_id']}']),
         );
       }
+      unawaited(
+        _writeStationCache(dir, assetSha, validated.version, stations),
+      );
       _stations = stations;
       _imported = true;
       _bundledLoad = true;

@@ -1920,7 +1920,7 @@ class SourceRegistry {
       try {
         await SiteLibraryService.instance
             .ensureLoadedForRead()
-            .timeout(const Duration(seconds: 25));
+            .timeout(const Duration(seconds: 120));
       } catch (_) {}
       if (SiteLibraryService.instance.imported) {
         await syncSqlSites();

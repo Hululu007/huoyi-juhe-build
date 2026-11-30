@@ -2109,7 +2109,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _progressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         // A paused episode must not keep re-stamping its history record.
         // 5s 心跳与听书页一致：暂停/切集/退出都另有即时保存，只在这里兜底。
-        if (_playing) unawaited(_persistProgress());
+        if (_playing) {
+          unawaited(_persistProgress());
+          // 修为记账（2026-12-01 恢复）：在播每 5 秒记 5 秒活动时长。
+          unawaited(
+            CultivationService.instance.addSeconds(
+              widget.cultivationCategory,
+              5,
+            ),
+          );
+        }
         // 系统画中画参数保鲜：自动进窗靠原生持有的这份参数（比例随
         // 尺寸到手刷新、播放态随暂停/恢复刷新），5 秒一同步足够。
         unawaited(
@@ -2404,8 +2413,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         // paging gesture delays it. Each snapshot settles only new watch time.
         // Note: .agents/notes/implemented/bug-fix/2026-09-17-persistent-data-and-web-cancellation.md
         unawaited(_persistProgress());
-        // 修为记账已随 2026-11-29 燃料更换摘除：看完短剧不再
-        // 加修为，修为只来自游戏爆女优入库。
+        // 修为记账（2026-12-01 恢复）：看完一集即入账。
+        unawaited(
+          CultivationService.instance.addDramaEpisodeCompleted(),
+        );
         // 定时停止（集数档/分钟档到期）：本集播完即停，不再自动进下一集。
         // 放在 `_paging` 分支之前：切集手势拖住时也不能把到期的定时带过去。
         if (_sleepTimer.episodeEnded()) {

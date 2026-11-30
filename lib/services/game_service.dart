@@ -603,6 +603,10 @@ class GameService extends ChangeNotifier with WidgetsBindingObserver {
     await ensureInitialized();
     yuanbao += monster.yuanbaoReward;
     totalKills++;
+    // 修为入账（2026-12-01 恢复）：击杀也涨修为，君王给得更多。
+    await CultivationService.instance.addGameXp(
+      monster.kind == GameMonsterKind.antKing ? 5000 : 1000,
+    );
     // 爆女优男优：君王必爆绑定的那一位，小怪按 5% 掉。
     await _rollActressDrop(
       () => monster.kind == GameMonsterKind.antKing

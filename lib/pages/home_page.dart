@@ -238,6 +238,54 @@ class _HomePageState extends ConsumerState<HomePage> {
     await _openSiteList(landOnSiteIds: result.importedSiteIds);
   }
 
+  /// 等站点库装到底（2026-12-01）：包内 45MB 转储首次解析在真机要
+  /// 十几秒，旧写法只等 3 秒就退化到「只有名字的名单」，点站必打
+  /// 不开。现在显式转圈等到装完（上限 120 秒）再出弹窗；装过一次
+  /// 之后走站表索引缓存，几百毫秒即回。
+  Future<void> _awaitSiteLibraryReady() async {
+    final library = SiteLibraryService.instance;
+    if (library.imported && library.stations.isNotEmpty) return;
+    var closed = false;
+    final dialog = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => const PopScope(
+        canPop: false,
+        child: Dialog(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                ),
+                SizedBox(width: 16),
+                Text('正在装载站点库…'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).then((_) => closed = true);
+    try {
+      await library
+          .ensureLoadedForRead()
+          .timeout(const Duration(seconds: 120));
+    } catch (_) {
+      // 超时/失败都不挡后续（弹窗会带装载失败原因出来）。
+    } finally {
+      if (!closed && mounted) {
+        try {
+          Navigator.of(context, rootNavigator: true).pop();
+        } catch (_) {}
+      }
+    }
+    await dialog;
+  }
+
   /// 影视站切换：点头像弹居中弹窗，站点四列网格，点一项即切换并持久化
   /// （与影视区共用同一把选择，两边互相记得）。
   /// [landOnSiteIds] 是刚导入的新站 id（导入流重开时传）：表里
@@ -251,11 +299,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 45MB 转储再落 588 份代码，真机首启几十秒；干等会让「站源」
     // 弹窗看着像点不开。超时先拿名单（roster 直读兜底）出弹窗，
     // 装载在后台继续，点站时由登记表那侧再等一程。
-    try {
-      await SiteLibraryService.instance
-          .ensureLoadedForRead()
-          .timeout(const Duration(seconds: 3));
-    } catch (_) {}
+    await _awaitSiteLibraryReady();
     await SourceRegistry.instance.syncSqlSites();
     await SourceRegistry.instance.load();
     if (!mounted) return;
@@ -784,11 +828,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 45MB 转储再落 588 份代码，真机首启几十秒；干等会让「站源」
     // 弹窗看着像点不开。超时先拿名单（roster 直读兜底）出弹窗，
     // 装载在后台继续，点站时由登记表那侧再等一程。
-    try {
-      await SiteLibraryService.instance
-          .ensureLoadedForRead()
-          .timeout(const Duration(seconds: 3));
-    } catch (_) {}
+    await _awaitSiteLibraryReady();
     await SourceRegistry.instance.syncSqlSites();
     await SourceRegistry.instance.load();
     if (!mounted) return;

@@ -555,16 +555,16 @@ const cultivationXpPerHour = 1000;
 /// 读完一章、听完一章、打坐）。
 const cultivationXpMultiplier = 1.8;
 
-/// 每秒修为（计加成后）：1000/3600 × 1.8 = 0.5，即 2 秒 1 修为，
-/// 活动 1 小时约 1800 修为（30/分钟）。
-const cultivationXpPerSecond = 0.5;
+/// 每秒修为：2026-12-01 玩家令「升级太慢、刷剧不涨」。观看/阅读/
+/// 收听/打坐每秒 20 修为（1 分钟 1200、1 小时 72000）；
+/// 化神 8000 约 7 分钟、炼虚 15000 约 13 分钟、大乘 60000 约 50 分钟。
+const cultivationXpPerSecond = 20.0;
 
-/// 看完 1 集短剧的修为（≈10 分钟活动量，计加成后 300）。
-const dramaEpisodeXp = 300;
+/// 看完 1 集短剧的修为：一集约等于 5 分钟活动量（6000）。
+const dramaEpisodeXp = 6000;
 
-/// 读完 1 章小说/漫画、听完 1 章听书的修为（≈5 分钟活动量，
-/// 计加成后 150）。
-const chapterXp = 150;
+/// 读完 1 章小说/漫画、听完 1 章听书的修为：约 2 分半活动量（3000）。
+const chapterXp = 3000;
 
 /// 境界解锁门禁临时关闭开关（测试期间用，用户 2026-11-07 07:45 令：
 /// 境界解锁权限先关了，测试时所有站不管修为多少都显示）。
@@ -582,7 +582,7 @@ const chapterXp = 150;
 /// 恢复方法：只改这一处初值，不用改任何页面与调用点。
 /// 注意：这里故意用顶层可写 bool 而不用 const，只为单测能验证
 /// 开/关两种状态（见 test/cultivation_gate_switch_test.dart）。
-bool cultivationAdultTierGateDisabledForTesting = false;
+bool cultivationAdultTierGateDisabledForTesting = true;
 
 /// 解锁门槛（累计修为）：漫画 300（筑基）、听书 1000（结丹）、
 /// 影视区 3000（元婴）、影视全部分类 + 称号 8000（化神）。
