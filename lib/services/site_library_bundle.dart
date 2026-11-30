@@ -10,6 +10,7 @@ import '../actress/actress_database.dart' show SqfliteActressDatabase;
 import '../actress/actress_db_import.dart';
 import '../actress/actress_db_source.dart';
 import '../actress/actress_magnet_library.dart';
+import 'gzip_sniff.dart';
 import 'import_debug_log.dart';
 import 'import_memory_pragmas.dart';
 import 'site_library.dart';
@@ -488,16 +489,14 @@ class SiteLibraryBundleImporter {
 
   static const _knownSegments = ['site', 'actress', 'magnet'];
 
-  /// 粗扫：文件里有没有 bundle_manifest 字样（流式、认 .gz）。
+  /// 粗扫：文件里有没有 bundle_manifest 字样（流式、内容嗅探解压）。
   /// 只是路由提示——权威判定是 staging 后查 sqlite_master；
   /// 粗扫命中但查无此表时 importBundle 回 null 交回单段路。
   static Future<bool> mightBeBundle(String sqlPath) async {
     final file = File(sqlPath);
     if (!await file.exists()) return false;
-    Stream<List<int>> stream = file.openRead();
-    if (sqlPath.toLowerCase().endsWith('.gz')) {
-      stream = stream.transform(gzip.decoder);
-    }
+    // 解压按内容嗅探不按扩展名（明文 .gz 直通，见 gzip_sniff.dart）。
+    final stream = maybeGunzipStream(file.openRead());
     // 按字节找 ASCII 标记（不解码，2026-11-28 解码修复批：
     // 不再依赖运行时的分块 UTF-8 解码器）。
     final needle = utf8.encode('bundle_manifest');
@@ -1047,10 +1046,8 @@ class SiteLibraryBundleImporter {
       }
     }
 
-    Stream<List<int>> byteStream = sqlFile.openRead();
-    if (sqlPath.toLowerCase().endsWith('.gz')) {
-      byteStream = byteStream.transform(gzip.decoder);
-    }
+    // 解压按内容嗅探不按扩展名（明文 .gz 直通，见 gzip_sniff.dart）。
+    Stream<List<int>> byteStream = maybeGunzipStream(sqlFile.openRead());
     final wrapper = decodedStreamWrapper;
     if (wrapper != null) byteStream = wrapper(byteStream);
     final lines = sqlTextLines(

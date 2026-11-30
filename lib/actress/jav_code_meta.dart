@@ -16,9 +16,9 @@
 // 只读：加载后只查，不写盘、不改库、不联网。播放地址不进资源。
 import 'dart:convert';
 
-import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 
+import '../services/gzip_sniff.dart';
 import 'actress_crosssite_probe.dart';
 import 'actress_models.dart';
 
@@ -148,8 +148,9 @@ class JavCodeMeta {
 
   static Future<JavCodeMeta> _load() async {
     final bytes = await rootBundle.load(assetPath);
+    // 解压按内容嗅探：打包会把 .gz 资产摊平成明文（见 gzip_sniff.dart）。
     final text = utf8.decode(
-      const GZipDecoder().decodeBytes(bytes.buffer.asUint8List()),
+      maybeGunzipBytes(bytes.buffer.asUint8List()),
     );
     return JavCodeMeta.fromLines(text.split('\n'));
   }

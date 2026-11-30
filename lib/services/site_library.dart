@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'app_log.dart';
+import 'gzip_sniff.dart';
 import 'import_debug_log.dart';
 import 'import_failure_record.dart';
 import 'import_memory_pragmas.dart';
@@ -577,11 +578,13 @@ List<List<Object?>> _parseSqlValueTuples(String text, int start) {
 }
 
 /// 纯 Dart 解析站点库 .sql.gz 转储（直读装载用，不经任何
-/// SQL 引擎）：gzip 解压 → 字节切行（[sqlTextLines]，与导入
-/// 链同款，避开运行时分块解码在真机切坏汉字的前科）→ 语句
-/// 切分（[SiteLibrarySqlSplitter]）→ 只收五张表的 INSERT 行
-/// 并按列序组装成行。校验不在这里做（见
-/// [validateSiteLibraryDumpRows]，与导入校验同口径）。
+/// SQL 引擎）：解压与否由调用方按内容魔数判定后经 [gzipped]
+/// 传入（打包会把 .gz 资产摊平成明文，见
+/// [SiteLibraryService._loadBundledAssetBytes]）→ 字节切行
+/// （[sqlTextLines]，与导入链同款，避开运行时分块解码在真
+/// 机切坏汉字的前科）→ 语句切分（[SiteLibrarySqlSplitter]）
+/// → 只收五张表的 INSERT 行并按列序组装成行。校验不在这里
+/// 做（见 [validateSiteLibraryDumpRows]，与导入校验同口径）。
 Future<SiteLibraryDumpRows> parseSiteLibrarySqlDump(
   Stream<List<int>> gzippedBytes, {
   bool gzipped = true,
@@ -865,8 +868,9 @@ class SiteLibraryImporter {
         }
       }
 
-      Stream<List<int>> byteStream = sqlFile.openRead();
-      if (isGz) byteStream = byteStream.transform(gzip.decoder);
+      // 解压按内容嗅探不按扩展名：包内资产被打包摊平时临时
+      // 文件名仍是 .sql.gz、字节却已是明文（见 gzip_sniff.dart）。
+      final byteStream = maybeGunzipStream(sqlFile.openRead());
       final lines = sqlTextLines(
         byteStream.map((chunk) {
           bytesRead += chunk.length;

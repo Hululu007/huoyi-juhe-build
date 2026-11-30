@@ -21,9 +21,9 @@
 //   封面/标题由数据库兜底。以后要全量再放开（资源已内置，只改加载范围）。
 import 'dart:convert';
 
-import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 
+import '../services/gzip_sniff.dart';
 import 'actress_models.dart';
 
 /// who's 视频目录里的一行（只保留演员映射里有的番号）。
@@ -136,11 +136,12 @@ class WhosJsonIndex {
     try {
       final catalogBytes = await rootBundle.load(catalogAsset);
       final mapBytes = await rootBundle.load(mapAsset);
+      // 解压按内容嗅探：打包会把 .gz 资产摊平成明文（见 gzip_sniff.dart）。
       final catalogText = utf8.decode(
-        const GZipDecoder().decodeBytes(catalogBytes.buffer.asUint8List()),
+        maybeGunzipBytes(catalogBytes.buffer.asUint8List()),
       );
       final mapText = utf8.decode(
-        const GZipDecoder().decodeBytes(mapBytes.buffer.asUint8List()),
+        maybeGunzipBytes(mapBytes.buffer.asUint8List()),
       );
       return WhosJsonIndex.fromLines(
         catalogLines: catalogText.split('\n'),
