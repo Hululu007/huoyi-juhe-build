@@ -72,6 +72,13 @@ android {
         }
     }
 
+    // 包内站点库是 .sql.gz：aapt/AGP 默认会把 .gz 资源就地解压成 .sql
+    // （45MB），而 App 读的是 .gz 资产，解压后站点库读不到、站点列表
+    // 只剩名字、点站打不开。这里钉住 gz 不进解压流程。
+    androidResources {
+        noCompress.add("gz")
+    }
+
     externalNativeBuild {
         cmake {
             path = file("../../native/CMakeLists.txt")

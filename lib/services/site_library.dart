@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart' show ByteData, rootBundle;
@@ -582,8 +583,9 @@ List<List<Object?>> _parseSqlValueTuples(String text, int start) {
 /// 并按列序组装成行。校验不在这里做（见
 /// [validateSiteLibraryDumpRows]，与导入校验同口径）。
 Future<SiteLibraryDumpRows> parseSiteLibrarySqlDump(
-  Stream<List<int>> gzippedBytes,
-) async {
+  Stream<List<int>> gzippedBytes, {
+  bool gzipped = true,
+}) async {
   final meta = <String, String>{};
   Map<String, Object?>? manifest;
   final stationRows = <Map<String, Object?>>[];
@@ -630,7 +632,11 @@ Future<SiteLibraryDumpRows> parseSiteLibrarySqlDump(
   }
 
   final splitter = SiteLibrarySqlSplitter();
-  final lines = sqlTextLines(gzippedBytes.transform(gzip.decoder));
+  // 打包链可能把 .sql.gz 就地解成 .sql（AGP 资源压缩会这么干），
+  // 所以两种形态都收：gzipped=false 时直接按行切。
+  final lines = sqlTextLines(
+    gzipped ? gzippedBytes.transform(gzip.decoder) : gzippedBytes,
+  );
   await for (final line in lines) {
     for (final statement in splitter.addLine(line)) {
       handleStatement(statement);
@@ -1749,6 +1755,35 @@ class SiteLibraryService {
     );
   }
 
+  /// 包内站点库转储的另一种形态：打包时被解压成 .sql 时用这个兜底。
+  static const bundledSiteLibraryPlainAssetPath =
+      'assets/site_library/site_library.sql';
+
+  /// 读包内站点库转储（2026-12-01）：优先 .sql.gz；打包链把它就地
+  /// 解成 .sql 时回落明文资产。返回字节与是否为 gzip（按魔数判定，
+  /// 不信文件名），读不到返回 null。
+  Future<({Uint8List bytes, bool gzipped})?> _loadBundledAssetBytes() async {
+    for (final path in <String>[
+      bundledSiteLibraryAssetPath,
+      bundledSiteLibraryPlainAssetPath,
+    ]) {
+      try {
+        final data = await _assetBytesLoader(path);
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        if (bytes.isEmpty) continue;
+        final gzipped =
+            bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+        return (bytes: bytes, gzipped: gzipped);
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
   /// 包内资产直读装载（2026-11-30 内置站可打开治本）：不经
   /// sqflite、不依赖盘上 site_library.db——直接解包内
   /// .sql.gz（[parseSiteLibrarySqlDump]，纯 Dart），按导入
@@ -1764,12 +1799,9 @@ class SiteLibraryService {
   /// 理页失败卡与弹窗空态能直接展示原因。
   Future<bool> _loadBundledDirect() async {
     try {
-      final data = await _assetBytesLoader(bundledSiteLibraryAssetPath);
-      final bytes = data.buffer.asUint8List(
-        data.offsetInBytes,
-        data.lengthInBytes,
-      );
-      if (bytes.isEmpty) return false;
+      final asset = await _loadBundledAssetBytes();
+      if (asset == null) return false;
+      final bytes = asset.bytes;
       final assetSha = sha256.convert(bytes).toString();
       final dir = await _libraryDir();
       await dir.create(recursive: true);
@@ -1780,7 +1812,10 @@ class SiteLibraryService {
       if (await _tryLoadStationCache(dir, assetSha: assetSha, sizeBytes: bytes.length)) {
         return true;
       }
-      final dump = await parseSiteLibrarySqlDump(Stream.value(bytes));
+      final dump = await parseSiteLibrarySqlDump(
+        Stream.value(bytes),
+        gzipped: asset.gzipped,
+      );
       final validated = validateSiteLibraryDumpRows(dump);
       final codeBySite = {
         for (final row in dump.codeRows) '${row['site_id']}': row,
@@ -1862,12 +1897,9 @@ class SiteLibraryService {
   ///   动重试，并把中文原因存进失败记录供管理页展示。
   Future<void> ensureBundledSiteLibraryLoaded() async {
     try {
-      final data = await _assetBytesLoader(bundledSiteLibraryAssetPath);
-      final bytes = data.buffer.asUint8List(
-        data.offsetInBytes,
-        data.lengthInBytes,
-      );
-      if (bytes.isEmpty) return;
+      final asset = await _loadBundledAssetBytes();
+      if (asset == null) return;
+      final bytes = asset.bytes;
       final assetSha = sha256.convert(bytes).toString();
       final prefs = await _prefsProvider();
       // 直读快路：本机此前已靠直读装成（装库链在该设备走不
@@ -1900,7 +1932,10 @@ class SiteLibraryService {
         );
       }
       await dir.create(recursive: true);
-      final tmp = File('${dir.path}/bundled_site_library.sql.gz');
+      final tmp = File(
+        '${dir.path}/bundled_site_library'
+        '${asset.gzipped ? '.sql.gz' : '.sql'}',
+      );
       await tmp.writeAsBytes(bytes, flush: true);
       try {
         final outcome = await importLocalFile(localPath: tmp.path);
