@@ -1308,9 +1308,10 @@ const gameIdleYuanbaoPerMinute = 1;
 /// 离线结算上限：8 小时（鸿蒙 NEXT 杀后台严，超过 8 小时只按 8 小时算）。
 const gameOfflineCapHours = 8;
 
-/// 离线模拟击杀节奏：每 180 秒算一次自动战斗击杀（当前主怪），
-/// 逐只走在线同一套掉落；8 小时封顶 = 最多 160 只。
-const gameOfflineSecondsPerKill = 180;
+/// 离线模拟击杀节奏：每 60 秒算一次自动战斗击杀（当前主怪），
+/// 逐只走在线同一套掉落；8 小时封顶 = 最多 480 只。
+/// （2026-11-30 提速：180 秒 → 60 秒。）
+const gameOfflineSecondsPerKill = 60;
 
 /// 乱星海狩猎：每天 3 次，每次 +20 元宝、有几率掉装备。
 const gameHuntPerDay = 3;

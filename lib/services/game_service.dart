@@ -309,7 +309,7 @@ class GameService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 最近一次结算爆到的演员（页面用来弹播报卡，展示后调
   /// [clearActressDrops] 清掉）。掉落规则在
-  /// ActressDropService：小怪 0.5%、爬塔 10%、推图通关必
+  /// ActressDropService：小怪 5%、爬塔 30%、推图通关必
   /// 掉、君王必掉绑定的那一位；爆到即自动入库。
   List<ActressDropEntry> lastActressDrops = <ActressDropEntry>[];
 
@@ -454,7 +454,7 @@ class GameService extends ChangeNotifier with WidgetsBindingObserver {
   /// 2026-11-29 燃料更换：离线修为结算退场；离线期间按自动
   /// 战斗模拟击杀（每 [gameOfflineSecondsPerKill] 秒一只当前
   /// 主怪），逐只走与在线同一套掉落（君王必爆绑定者、小怪
-  /// 0.5%），爆到的自动入库、回来时播报（[lastActressDrops]
+  /// 5%，含连续未掉落保底），爆到的自动入库、回来时播报（[lastActressDrops]
   /// 只留最近 6 位供播报卡，收藏账全量入账，修为随入库入账、
   /// 突破弹窗照常触发）。
   Future<void> _settleOffline(int lastSeenMillis) async {
@@ -603,7 +603,7 @@ class GameService extends ChangeNotifier with WidgetsBindingObserver {
     await ensureInitialized();
     yuanbao += monster.yuanbaoReward;
     totalKills++;
-    // 爆女优男优：君王必爆绑定的那一位，小怪按 0.5% 掉。
+    // 爆女优男优：君王必爆绑定的那一位，小怪按 5% 掉。
     await _rollActressDrop(
       () => monster.kind == GameMonsterKind.antKing
           ? ActressDropService.instance.rollOnBossBound()
@@ -693,7 +693,7 @@ class GameService extends ChangeNotifier with WidgetsBindingObserver {
         _addEquip(pick.id);
       }
     }
-    // 爬塔通关按精英率 10% 掉一位。
+    // 爬塔通关按精英率 30% 掉一位。
     await _rollActressDrop(
       () => ActressDropService.instance.rollOnKill(elite: true),
     );
@@ -726,7 +726,7 @@ class GameService extends ChangeNotifier with WidgetsBindingObserver {
         dropped = equip.id;
       }
     }
-    // 狩猎成功按普通率 0.5% 掉一位。
+    // 狩猎成功按普通率 5% 掉一位。
     await _rollActressDrop(
       () => ActressDropService.instance.rollOnKill(),
     );

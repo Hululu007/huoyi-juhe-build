@@ -843,4 +843,64 @@ void main() {
       expect(service.snapshot.meditationSeconds, 0);
     });
   });
+
+  group('化神礼包（2026-11-30）', () {
+    final service = CultivationService.instance;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await service.resetForTest();
+    });
+
+    int huashenThreshold() => cultivationRealms
+        .firstWhere((realm) => realm.name == '化神期')
+        .threshold;
+
+    test('未达化神：领取补差额到恰好达标、资格消耗、二次领取回已领取', () async {
+      await service.ensureInitialized();
+      // 先攒 300 修为（爆 3 人），验证礼包补的是差额不是整额叠加。
+      await service.addActressCollected();
+      await service.addActressCollected();
+      await service.addActressCollected();
+      expect(service.totalXp, 300);
+      final target = huashenThreshold();
+      final result = await service.claimHuashenGift();
+      expect(result.status, HuashenGiftStatus.claimed);
+      expect(result.totalXp, target);
+      expect(service.totalXp, target);
+      expect(service.snapshot.realm.realm.name, '化神期');
+      expect(service.huashenGiftClaimed, isTrue);
+      // 落盘：重读后领取标记与修为都还在。
+      await service.reloadForTest();
+      expect(service.huashenGiftClaimed, isTrue);
+      expect(service.totalXp, target);
+      // 二次领取回「已领取」，修为不再涨。
+      final again = await service.claimHuashenGift();
+      expect(again.status, HuashenGiftStatus.alreadyClaimed);
+      expect(again.totalXp, target);
+      expect(service.totalXp, target);
+    });
+
+    test('零修为领取：直接补到化神门槛', () async {
+      await service.ensureInitialized();
+      final result = await service.claimHuashenGift();
+      expect(result.status, HuashenGiftStatus.claimed);
+      expect(result.totalXp, huashenThreshold());
+      expect(service.snapshot.realm.realm.name, '化神期');
+    });
+
+    test('已达化神：回已达化神、不消耗领取资格、不多发修为', () async {
+      await service.ensureInitialized();
+      final target = huashenThreshold();
+      await service.addGameXp(target + 100);
+      expect(service.totalXp, target + 100);
+      final result = await service.claimHuashenGift();
+      expect(result.status, HuashenGiftStatus.alreadyReached);
+      expect(result.totalXp, target + 100);
+      expect(service.totalXp, target + 100);
+      expect(service.huashenGiftClaimed, isFalse);
+      final sp = await SharedPreferences.getInstance();
+      expect(sp.getBool('cultivation_huashen_gift_claimed'), isNot(true));
+    });
+  });
 }

@@ -1134,6 +1134,9 @@ class CultivationSnapshot {
   /// 职业（创建道友档案时选；未建档为空）。
   final String profession;
 
+  /// 化神礼包是否已领取（落盘；游戏页「领取」面板据此置灰）。
+  final bool huashenGiftClaimed;
+
   /// 打坐小人选的服饰 id（默认青色道袍；未建档为空时取默认）。
   final String costumeId;
 
@@ -1154,6 +1157,7 @@ class CultivationSnapshot {
     this.novelChapters = 0,
     this.comicChapters = 0,
     this.audioChapters = 0,
+    this.huashenGiftClaimed = false,
     this.userId = '',
     this.username = '',
     this.gender,
@@ -1273,6 +1277,7 @@ class CultivationSnapshot {
     int? novelChapters,
     int? comicChapters,
     int? audioChapters,
+    bool? huashenGiftClaimed,
     String? userId,
     String? username,
     CultivationGender? gender,
@@ -1290,6 +1295,7 @@ class CultivationSnapshot {
     novelChapters: novelChapters ?? this.novelChapters,
     comicChapters: comicChapters ?? this.comicChapters,
     audioChapters: audioChapters ?? this.audioChapters,
+    huashenGiftClaimed: huashenGiftClaimed ?? this.huashenGiftClaimed,
     userId: userId ?? this.userId,
     username: username ?? this.username,
     gender: gender ?? this.gender,
@@ -1324,6 +1330,28 @@ String generateCultivationUsername([Random? random]) {
   return '道友$digits';
 }
 
+/// 化神礼包领取结果状态（游戏页「领取」面板用）。
+enum HuashenGiftStatus {
+  /// 领取成功：修为已补足到化神门槛。
+  claimed,
+
+  /// 已领取过：资格已消耗，不重复发放。
+  alreadyClaimed,
+
+  /// 已达化神：当前修为已达标，不消耗领取资格。
+  alreadyReached,
+}
+
+/// 化神礼包领取结果：状态 + 领取后总修为。
+class HuashenGiftResult {
+  final HuashenGiftStatus status;
+
+  /// 领取动作后的总修为（已达化神/已领取时为当前总修为）。
+  final int totalXp;
+
+  const HuashenGiftResult(this.status, this.totalXp);
+}
+
 /// 修为服务：修为累计、境界换算、解锁判定、随机身份，全部落盘
 /// SharedPreferences，覆盖安装不丢失。页面用 snapshotNotifier 监听。
 class CultivationService {
@@ -1338,6 +1366,7 @@ class CultivationService {
   static const _novelChaptersKey = 'cultivation_novel_chapters';
   static const _comicChaptersKey = 'cultivation_comic_chapters';
   static const _audioChaptersKey = 'cultivation_audio_chapters';
+  static const _huashenGiftClaimedKey = 'cultivation_huashen_gift_claimed';
   static const _userIdKey = 'cultivation_user_id';
   static const _usernameKey = 'cultivation_username';
   static const _genderKey = 'cultivation_gender';
@@ -1383,6 +1412,7 @@ class CultivationService {
         novelChapters: sp.getInt(_novelChaptersKey) ?? 0,
         comicChapters: sp.getInt(_comicChaptersKey) ?? 0,
         audioChapters: sp.getInt(_audioChaptersKey) ?? 0,
+        huashenGiftClaimed: sp.getBool(_huashenGiftClaimedKey) ?? false,
         userId: sp.getString(_userIdKey) ?? '',
         username: sp.getString(_usernameKey) ?? '',
         gender: _cultivationGenderFromStorage(sp.getString(_genderKey)),
@@ -1554,6 +1584,42 @@ class CultivationService {
     await _persist();
   }
 
+  /// 化神礼包是否已领取（游戏页「领取」面板读快照同值）。
+  bool get huashenGiftClaimed => snapshot.huashenGiftClaimed;
+
+  /// 领取化神礼包（2026-11-30 新增，游戏页「领取」面板入口）：
+  /// 未达化神时把修为补足到恰好达标（目标 = 境界表里化神期
+  /// 的门槛，即 8000）并消耗领取资格；已领取过回
+  /// [HuashenGiftStatus.alreadyClaimed]；当前修为已达化神
+  /// 及以上时回 [HuashenGiftStatus.alreadyReached] 且不消耗
+  /// 资格（沿旧礼包口径：已达到不浪费礼包）。补足走 bonusXp
+  /// 通道、落盘并通知快照，升境弹窗照常触发。
+  Future<HuashenGiftResult> claimHuashenGift() async {
+    await _ensureLoaded();
+    final current = snapshot;
+    if (current.huashenGiftClaimed) {
+      return HuashenGiftResult(
+        HuashenGiftStatus.alreadyClaimed,
+        current.totalXp,
+      );
+    }
+    final target = cultivationRealms
+        .firstWhere((realm) => realm.name == '化神期')
+        .threshold;
+    if (current.totalXp >= target) {
+      return HuashenGiftResult(
+        HuashenGiftStatus.alreadyReached,
+        current.totalXp,
+      );
+    }
+    snapshotNotifier.value = current.copyWith(
+      bonusXp: current.bonusXp + (target - current.totalXp),
+      huashenGiftClaimed: true,
+    );
+    await _persist();
+    return HuashenGiftResult(HuashenGiftStatus.claimed, snapshot.totalXp);
+  }
+
   /// 串行落盘：多次累计并发时按顺序写，避免旧快照盖掉新快照。
   Future<void> _persist() {
     final run = _persistChain.then((_) async {
@@ -1574,6 +1640,7 @@ class CultivationService {
       await sp.setInt(_novelChaptersKey, current.novelChapters);
       await sp.setInt(_comicChaptersKey, current.comicChapters);
       await sp.setInt(_audioChaptersKey, current.audioChapters);
+      await sp.setBool(_huashenGiftClaimedKey, current.huashenGiftClaimed);
       if (current.userId.isNotEmpty) {
         await sp.setString(_userIdKey, current.userId);
       }
@@ -1632,6 +1699,7 @@ class CultivationService {
       await sp.remove(_novelChaptersKey);
       await sp.remove(_comicChaptersKey);
       await sp.remove(_audioChaptersKey);
+      await sp.remove(_huashenGiftClaimedKey);
       await sp.remove(_userIdKey);
       await sp.remove(_usernameKey);
       await sp.remove(_genderKey);

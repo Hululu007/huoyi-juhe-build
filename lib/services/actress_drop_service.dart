@@ -5,7 +5,9 @@
 ///
 /// 分工：概率管「何时掉」，队列管「掉谁」——
 /// - 掉率：普通杀敌 [actressDropKillRate]、精英（爬塔）
-///   [actressDropEliteRate]、推图通关必掉（rollOnChapterClear
+///   [actressDropEliteRate]，另有连续未掉落保底（普通第
+///   20 次、精英第 5 次击杀必掉，计数落盘跨重启保留）、
+///   推图通关必掉（rollOnChapterClear
 ///   取队列下一位）、首领击杀必掉「绑定的那一位」
 ///   （rollOnBossBound，见 Boss 绑定）。
 /// - 队列：掉落池 = 当前生效女优库演员表全体（运行时从实际
@@ -44,11 +46,18 @@ import '../actress/actress_library_db.dart';
 import '../actress/actress_models.dart' show actressNameKey;
 import 'cultivation.dart';
 
-/// 普通杀敌掉率：0.5%。
-const double actressDropKillRate = 0.005;
+/// 普通杀敌掉率：5%（2026-11-30 提速：0.5% → 5%）。
+const double actressDropKillRate = 0.05;
 
-/// 精英杀敌掉率（爬塔）：10%。
-const double actressDropEliteRate = 0.10;
+/// 精英杀敌掉率（爬塔）：30%（2026-11-30 提速：10% → 30%）。
+const double actressDropEliteRate = 0.30;
+
+/// 普通杀敌掉落保底：连续未掉落到第 20 次击杀时必掉
+/// （计数落盘，见 ActressDropService.rollOnKill）。
+const int actressDropKillPityLimit = 20;
+
+/// 精英杀敌掉落保底：连续未掉落到第 5 次击杀时必掉。
+const int actressDropElitePityLimit = 5;
 
 /// 掉落池里的一位演员（队列元素）。
 class ActressDropEntry {
@@ -180,11 +189,17 @@ class ActressDropService extends ChangeNotifier {
     _bossBodyIndex = null;
     _bossHeadMemo = null;
     _cardImageMemo.clear();
+    _killMissStreak = 0;
+    _eliteMissStreak = 0;
     totalDrops = 0;
   }
 
   static const _collectedKey = 'actress_drop_collected';
   static const _totalDropsKey = 'actress_drop_total_drops';
+
+  /// 保底计数落盘键：普通/精英各自的「连续未掉落击杀数」。
+  static const _killMissStreakKey = 'actress_drop_kill_miss_streak';
+  static const _eliteMissStreakKey = 'actress_drop_elite_miss_streak';
 
   ActressDropPoolSource _source = DbActressDropPoolSource();
   math.Random _random = math.Random();
@@ -219,6 +234,31 @@ class ActressDropService extends ChangeNotifier {
 
   /// 累计掉落次数（与已收藏数恒等，留作对账）。
   int totalDrops = 0;
+
+  /// 保底计数：普通/精英各自连续未掉落的击杀数（落盘，
+  /// 跨重启保留；任一路径真掉落后两路一起清零）。
+  int _killMissStreak = 0;
+  int _eliteMissStreak = 0;
+
+  /// 测试用：当前普通保底计数。
+  @visibleForTesting
+  int get killMissStreakForTest => _killMissStreak;
+
+  /// 测试用：当前精英保底计数。
+  @visibleForTesting
+  int get eliteMissStreakForTest => _eliteMissStreak;
+
+  /// 测试用：预置保底计数（模拟已经连着多次没掉），同步落盘。
+  @visibleForTesting
+  Future<void> setMissStreaksForTest({int kill = 0, int elite = 0}) async {
+    _killMissStreak = kill;
+    _eliteMissStreak = elite;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setInt(_killMissStreakKey, kill);
+      await sp.setInt(_eliteMissStreakKey, elite);
+    } catch (_) {}
+  }
 
   /// 初始化是否跑完（池读没读到都算跑完）。
   bool get initialized => _initialized;
@@ -377,6 +417,8 @@ class ActressDropService extends ChangeNotifier {
         ..clear()
         ..addAll(_collectedOrder.map(actressNameKey));
       totalDrops = sp.getInt(_totalDropsKey) ?? _collectedOrder.length;
+      _killMissStreak = sp.getInt(_killMissStreakKey) ?? 0;
+      _eliteMissStreak = sp.getInt(_eliteMissStreakKey) ?? 0;
     } catch (_) {
       // 读盘失败退化为空收藏，不拖住游戏与演员库。
     }
@@ -408,12 +450,51 @@ class ActressDropService extends ChangeNotifier {
 
   /// 普通杀敌 roll：按 [actressDropKillRate] 判定；
   /// 爬塔按精英率 [actressDropEliteRate]。
+  ///
+  /// 保底：普通/精英各自维护「连续未掉落击杀数」（落盘、
+  /// 跨重启保留）——计数已攒到上限前一位（普通 19、精英
+  /// 4）时，本次（第 20 / 第 5 次）击杀必掉，不再掷概率；
+  /// 概率未中计数 +1，任一路径真掉落后两路计数清零（见
+  /// [_collect]）。池没读到时直接回 null，不计数不消耗；
+  /// 计数读写失败只吞错，不拖垮掉落主流程。
   Future<ActressDropEntry?> rollOnKill({bool elite = false}) async {
     await ensureInitialized();
     if (!_poolLoaded) return null;
+    final limit = elite ? actressDropElitePityLimit : actressDropKillPityLimit;
+    final streak = elite ? _eliteMissStreak : _killMissStreak;
+    if (streak >= limit - 1) return _dropNext();
     final rate = elite ? actressDropEliteRate : actressDropKillRate;
-    if (_random.nextDouble() >= rate) return null;
-    return _dropNext();
+    if (_random.nextDouble() < rate) return _dropNext();
+    await _bumpMissStreak(elite: elite);
+    return null;
+  }
+
+  /// 保底计数 +1 并落盘（失败只吞错）。
+  Future<void> _bumpMissStreak({required bool elite}) async {
+    if (elite) {
+      _eliteMissStreak++;
+    } else {
+      _killMissStreak++;
+    }
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setInt(
+        elite ? _eliteMissStreakKey : _killMissStreakKey,
+        elite ? _eliteMissStreak : _killMissStreak,
+      );
+    } catch (_) {}
+  }
+
+  /// 掉落成功后两路保底计数清零并落盘（失败只吞错）。
+  Future<void> _resetMissStreaks() async {
+    if (_killMissStreak == 0 && _eliteMissStreak == 0) return;
+    _killMissStreak = 0;
+    _eliteMissStreak = 0;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setInt(_killMissStreakKey, 0);
+      await sp.setInt(_eliteMissStreakKey, 0);
+    } catch (_) {}
   }
 
   /// 推图通关：必掉队列下一位（池空/未读到除外）。
@@ -459,6 +540,8 @@ class ActressDropService extends ChangeNotifier {
       await sp.setStringList(_collectedKey, _collectedOrder);
       await sp.setInt(_totalDropsKey, totalDrops);
     } catch (_) {}
+    // 真掉落（新人入库）→ 保底计数清零。
+    await _resetMissStreaks();
     try {
       await CultivationService.instance.addActressCollected();
     } catch (_) {}
@@ -480,11 +563,15 @@ class ActressDropService extends ChangeNotifier {
     _bossHeadKey = null;
     _bossHeadMemo = null;
     _cardImageMemo.clear();
+    _killMissStreak = 0;
+    _eliteMissStreak = 0;
     totalDrops = 0;
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.remove(_collectedKey);
       await sp.remove(_totalDropsKey);
+      await sp.remove(_killMissStreakKey);
+      await sp.remove(_eliteMissStreakKey);
     } catch (_) {}
   }
 }

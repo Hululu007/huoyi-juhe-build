@@ -242,9 +242,10 @@ void main() {
       expect(gameIdleYuanbaoPerMinute, 1);
       expect(gameOfflineCapHours, 8);
       expect(gameHuntPerDay, 3);
-      // 离线模拟击杀节奏：每 180 秒一只当前主怪（燃料更换后
-      // 离线也走掉落，掌天瓶常量已退场）。
-      expect(gameOfflineSecondsPerKill, 180);
+      // 离线模拟击杀节奏：每 60 秒一只当前主怪（2026-11-30
+      // 由 180 秒提速；燃料更换后离线也走掉落，掌天瓶常量
+      // 已退场）。
+      expect(gameOfflineSecondsPerKill, 60);
     });
   });
 }

@@ -222,6 +222,83 @@ void main() {
     });
   });
 
+  group('掉落保底（2026-11-30 提速）', () {
+    test('新数值常量：普通 5%、精英 30%、保底第 20 / 第 5 次', () {
+      expect(actressDropKillRate, 0.05);
+      expect(actressDropEliteRate, 0.30);
+      expect(actressDropKillPityLimit, 20);
+      expect(actressDropElitePityLimit, 5);
+    });
+
+    test('普通保底：连打 19 次不掉，第 20 次必掉且计数清零', () async {
+      final service = ActressDropService.forTest(
+        source: _FakePoolSource(_pool()),
+        // nextDouble 恒 0.999：新普通率 5% 下概率永不中。
+        random: _StubRandom(),
+      );
+      for (var i = 0; i < actressDropKillPityLimit - 1; i++) {
+        expect(await service.rollOnKill(), isNull, reason: '第 ${i + 1} 次');
+      }
+      expect(service.killMissStreakForTest, actressDropKillPityLimit - 1);
+      // 第 20 次：保底触发，不靠概率必掉队列头。
+      expect((await service.rollOnKill())?.name, '丙');
+      expect(service.killMissStreakForTest, 0);
+    });
+
+    test('精英保底：计数预置到上限前一位，下一次（第 5 次）必掉', () async {
+      final service = ActressDropService.forTest(
+        source: _FakePoolSource(_pool()),
+        random: _StubRandom(),
+      );
+      await service.ensureInitialized();
+      await service.setMissStreaksForTest(
+        elite: actressDropElitePityLimit - 1,
+      );
+      expect((await service.rollOnKill(elite: true))?.name, '丙');
+      expect(service.eliteMissStreakForTest, 0);
+    });
+
+    test('保底计数落盘：重开实例计数还在', () async {
+      final first = ActressDropService.forTest(
+        source: _FakePoolSource(_pool()),
+        random: _StubRandom(),
+      );
+      for (var i = 0; i < 3; i++) {
+        expect(await first.rollOnKill(), isNull);
+      }
+      expect(first.killMissStreakForTest, 3);
+      final sp = await SharedPreferences.getInstance();
+      expect(sp.getInt('actress_drop_kill_miss_streak'), 3);
+      final reopened = ActressDropService.forTest(
+        source: _FakePoolSource(_pool()),
+        random: _StubRandom(),
+      );
+      await reopened.ensureInitialized();
+      expect(reopened.killMissStreakForTest, 3);
+    });
+
+    test('池未读到：roll 不计数不消耗', () async {
+      final service = ActressDropService.forTest(
+        source: _FakePoolSource(null),
+        random: _StubRandom(doubles: [0.0]),
+      );
+      await service.ensureInitialized();
+      expect(await service.rollOnKill(), isNull);
+      expect(service.killMissStreakForTest, 0);
+    });
+
+    test('其他路真掉落也清零两路保底计数（推图必掉）', () async {
+      final service = ActressDropService.forTest(
+        source: _FakePoolSource(_pool()),
+        random: _StubRandom(),
+      );
+      await service.setMissStreaksForTest(kill: 7, elite: 2);
+      expect((await service.rollOnChapterClear())?.name, '丙');
+      expect(service.killMissStreakForTest, 0);
+      expect(service.eliteMissStreakForTest, 0);
+    });
+  });
+
   group('演员库筑基门（首页门槛未动）', () {
     test('边界：299 未解锁差 1、300 解锁', () {
       const before = CultivationSnapshot(bonusXp: 299);
@@ -316,9 +393,10 @@ void main() {
     });
 
     test('离线结算：按时长模拟击杀走同一套掉落，只结元宝与掉落', () async {
-      // 离线 2 小时：击杀 = 7200 / 180 = 40 只（当前主怪是
-      // 紫电魔蚁，走小怪 0.5% 路；替身随机全 0 = 每次必掉，
-      // 池只有 4 人，爆满为止）。
+      // 离线 2 小时：击杀 = 7200 / 60 = 120 只（2026-11-30
+      // 离线节奏 180 秒 → 60 秒；当前主怪是紫电魔蚁，走小怪
+      // 5% 路；替身随机全 0 = 每次必掉，池只有 4 人，爆满
+      // 为止，后续击杀滚空不影响结果）。
       ActressDropService.instance.configureForTest(
         source: _FakePoolSource(_pool()),
         random: _StubRandom(doubles: List.filled(64, 0.0)),

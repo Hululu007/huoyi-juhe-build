@@ -1891,7 +1891,12 @@ class _RewardsSheetState extends State<_RewardsSheet> {
   Widget build(BuildContext context) {
     final game = GameService.instance;
     return AnimatedBuilder(
-      animation: game,
+      // 化神礼包行要跟修为快照刷新（领取后置灰、升境后显
+      // 「已达化神」），故合并监听 GameService 与修为快照。
+      animation: Listenable.merge([
+        game,
+        CultivationService.instance.snapshotNotifier,
+      ]),
       builder: (context, _) {
         final offline = game.lastOfflineReward;
         return Column(
@@ -1911,6 +1916,39 @@ class _RewardsSheetState extends State<_RewardsSheet> {
                   onTap: () => game.clearOfflineReward(),
                 ),
               ),
+            Builder(
+              builder: (context) {
+                final cultivation = CultivationService.instance;
+                final snap = cultivation.snapshot;
+                final huashenThreshold = cultivationRealms
+                    .firstWhere((realm) => realm.name == '化神期')
+                    .threshold;
+                final claimed = snap.huashenGiftClaimed;
+                final reached = snap.totalXp >= huashenThreshold;
+                return _SheetRow(
+                  title: '化神礼包',
+                  subtitle: '领取后直升化神期',
+                  action: _SheetButton(
+                    label: claimed
+                        ? '已领取'
+                        : (reached ? '已达化神' : '领取'),
+                    enabled: !claimed && !reached,
+                    onTap: () async {
+                      final result = await cultivation.claimHuashenGift();
+                      if (!context.mounted) return;
+                      switch (result.status) {
+                        case HuashenGiftStatus.claimed:
+                          _snack(context, '礼包领取成功，已直升化神期');
+                        case HuashenGiftStatus.alreadyClaimed:
+                          _snack(context, '礼包已领取');
+                        case HuashenGiftStatus.alreadyReached:
+                          _snack(context, '已达化神，无需领取');
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
             FutureBuilder<int>(
               future: game.huntsLeft(),
               builder: (context, snapshot) {
