@@ -2,7 +2,8 @@
 // 分类行点非「全部」的分类，不再按人物属性筛人（选「中
 // 文字幕」出「暂无人物」是错的）——改按关联出作品：本
 // 地库该分类作品先行（带女优时只取该女优名下的），挂载
-// 库同分类作品其次，MissAV 在线同分类列表补齐，按番号
+// 库同分类作品其次，在线同分类列表补齐（映射类先 MJV、
+// 回落 MissAV，2026-11-30 站点更新批），按番号
 // 归一去重混成一个视频列表、顶栏标总数。用户示例口径：
 // 「波多野结衣 中文字幕 有多少这样的作品，在线和本地
 // 数据库混淆出视频列表」，其他分类以此类推。
@@ -15,6 +16,7 @@ import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
 import 'actress_av_style.dart';
 import 'actress_database.dart';
+import 'actress_mjv_mapping.dart';
 import 'actress_models.dart';
 import 'javdb_view.dart';
 import 'missav_categories.dart';
@@ -114,6 +116,12 @@ class _ActressCategoryWorksPageState
   String? _error;
   var _onlineFailed = false;
 
+  /// 在线段 MJV 回落旗（2026-11-30 站点更新批）：映射类在
+  /// 线段先 MJV 供数，某页取空/失败置此旗、后续页整段改
+  /// 走 MissAV——回落按整次浏览算，不让 MJV 第一页与
+  /// MissAV 第二页混排（见 _defaultOnlineLoader）。
+  var _onlineMjvFellBack = false;
+
   @override
   void initState() {
     super.initState();
@@ -151,7 +159,7 @@ class _ActressCategoryWorksPageState
           _defaultMountedLoader)(category, actress);
       if (!mounted) return;
       setState(() => _absorb(mountedRows));
-      // 在线补齐（MissAV 同分类两页）。
+      // 在线补齐（同分类两页，第一段口径见 _defaultOnlineLoader）。
       try {
         final loader = widget.onlineLoader ?? _defaultOnlineLoader;
         for (var page = 1; page <= 2; page++) {
@@ -248,6 +256,39 @@ class _ActressCategoryWorksPageState
     MissavCategory category,
     int page,
   ) async {
+    // 在线段第一段（2026-11-30 演员库站点更新批，照火蚁
+    // 现行换法、与 nvku 页尾段同一口径）：映射得上的分类
+    // 先问 MJV（潮流蜘蛛 'chaoliu' + 映射表给的分类 id），
+    // 取出非空才用、标 'MJV'；空/失败回落 MissAV（回落旗
+    // 见 _onlineMjvFellBack：第一页回落后整段走 MissAV；
+    // MJV 已供过货的后续页取空即收尾、不混 MissAV 的页）。
+    // 映射不上的分类直接走 MissAV。
+    final mjvTid = mjvTailCategoryFor(category.tid);
+    if (mjvTid != null && !_onlineMjvFellBack) {
+      try {
+        final mjv = await widget.repository.catalog(
+          'chaoliu',
+          page: page,
+          category: mjvTid,
+        );
+        if (mjv.items.isNotEmpty) {
+          return [
+            for (final drama in mjv.items)
+              CategoryWorkItem(
+                title: drama.title,
+                cover: drama.cover,
+                code: actressCodeOfDrama(drama) ?? '',
+                sourceLabel: 'MJV',
+                drama: drama,
+              ),
+          ];
+        }
+      } catch (_) {
+        // MJV 取不到回落 MissAV（下方既有路）。
+      }
+      _onlineMjvFellBack = true;
+      if (page > 1) return const [];
+    }
     final result = await widget.repository.catalog(
       'missav',
       page: page,

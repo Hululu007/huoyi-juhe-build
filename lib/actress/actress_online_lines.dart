@@ -10,18 +10,20 @@ import 'actress_online_sources.dart';
 import 'actress_py_lines.dart';
 
 /// 线路区行序（2026-11-28 按 AvPlay 原版「在线播放」注册
-/// 表序对齐）：AVDB、JavMenu、MemoJav、AV01、Jable、MissAV
+/// 表序对齐）：AVDB、JavMenu、MemoJav、AV01、Jable、MJV
 /// 六源在前（AvPlay 原序为 AVDB/JavMenu/MemoJav/MissAV/
 /// Jable/Av01，聚合源 JavGG/JavGuru 本树没有、不列），本树
 /// 自有的 123AV、PH 排其后。不在这张表里的源按原相对顺序
-/// 追加在末尾。
+/// 追加在末尾。第六位 2026-11-30 演员库站点更新批起由
+/// MJV（chaoliu）顶替 MissAV，与 py 线路表第四槽位同批
+/// 换人、与火蚁现行行序一致。
 const kActressLineDisplayOrder = <String>[
   'avdb',
   'javmenu',
   'memojav',
   'av01',
   'jable',
-  'missav',
+  'chaoliu',
   'av123',
   'ph',
 ];
@@ -48,9 +50,9 @@ class _LineState {
 /// 库线路出画（本区与库线路并行）。
 /// 源构成（六源扩线后）：Dart 直连源（123AV / PH / AV01 /
 /// Jable，见 [kActressLineSources]）+ py 复用源（AVDB /
-/// JavMenu / MemoJav / MissAV，走既有 py 蜘蛛链、要仓库
+/// JavMenu / MemoJav / MJV，走既有 py 蜘蛛链、要仓库
 /// 在场才查，见 actress_py_lines.dart）。重源默认懒查询
-/// （Jable / MissAV）：行里标「点击查询」，点了才查。
+/// （Jable / MJV）：行里标「点击查询」，点了才查。
 /// who's py 链走既有的跨站选线路区，不在本区重复。
 /// 在线播放未经本机出口验通，区头如实标「未验」。
 class ActressOnlineLinesSection extends StatefulWidget {

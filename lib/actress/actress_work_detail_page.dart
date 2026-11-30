@@ -47,6 +47,7 @@ import 'javdb_detail_sections.dart';
 import 'actress_still_capture.dart';
 import 'actress_library_db.dart' show ActressLibraryDbFallback;
 import 'actress_magnet_state.dart';
+import 'actress_magnet_web_sources.dart';
 import 'actress_models.dart' show actressCanonicalCode, actressNameKey;
 import 'actress_neon.dart';
 import 'actress_online_parse.dart'
@@ -979,8 +980,13 @@ class _ActressWorkDetailPageState extends State<ActressWorkDetailPage> {
     final fills = <Future<void>>[
       _loadCodeMeta(),
       _loadSameCodeFill(),
-      // JavDB 补充跑完（成败都算）再看剧照：仍为空才走截帧兜底。
-      _loadJavdbSupplement().then((_) => _captureStillsFallback()),
+      // JavDB 补充跑完（成败都算）再看剧照：仍为空才走截帧兜底；
+      // 磁力网页补位同理挂在 JavDB 之后（本地/JavDB 磁力都空
+      // 才查，见 _loadWebMagnetSupplement）。
+      _loadJavdbSupplement().then((_) async {
+        await _captureStillsFallback();
+        await _loadWebMagnetSupplement();
+      }),
       _loadAlsoStarred(),
     ];
     // 在线入口：开页就后台拉本源详情（剧照/演员/信息回填），
@@ -1183,6 +1189,51 @@ class _ActressWorkDetailPageState extends State<ActressWorkDetailPage> {
     unawaited(_runAutoOffline());
     // 会员探针只跑一次：是 115 会员才在下载区贴「会员」标。
     _probeVipOnce();
+  }
+
+  /// 磁力网页补位（2026-11-30 演员库站点更新批，照火蚁
+  /// 现行换法接在补位链尾）：本地库磁力（_dbMagnets）与
+  /// JavDB 磁力（_magnets）都空时才按番号去 javpk → 1wk
+  /// 现查（[WebMagnetSupplement]，名单/合并口径见
+  /// actress_magnet_web_sources.dart），查到转成与 JavDB
+  /// 磁力同形的条目填进 _magnets 走既有磁力区（点按复制/
+  /// 点播/自动离线同一套）。只补空缺：任一已有磁力在场
+  /// 就不查、不覆盖。来源标注（JavPK/1wk）随补位缓存留
+  /// 痕（MagnetWebHit），本页磁力区没有来源标注位（JavDB
+  /// 磁力同样不标来源），转换时不另拼进标题。
+  Future<void> _loadWebMagnetSupplement() async {
+    if (_code.isEmpty) return;
+    if (_magnets.isNotEmpty || _dbMagnets.isNotEmpty) return;
+    try {
+      final hits = await WebMagnetSupplement.instance.resolveOnOpen(_code);
+      if (!mounted || hits.isEmpty) return;
+      // 等待期间本地/JavDB 磁力可能已到手：只补空缺。
+      if (_magnets.isNotEmpty || _dbMagnets.isNotEmpty) return;
+      setState(() {
+        _magnets = [
+          for (final hit in hits)
+            JavdbMagnet(
+              name: hit.link.name.isNotEmpty ? hit.link.name : _code,
+              url: hit.link.url,
+              sizeLabel: hit.link.sizeLabel,
+              dateLabel: hit.link.date.length == 8
+                  ? '${hit.link.date.substring(0, 4)}-'
+                        '${hit.link.date.substring(4, 6)}-'
+                        '${hit.link.date.substring(6, 8)}'
+                  : '',
+              hd: hit.link.tags.any(
+                (tag) => tag.contains('高清') || tag.toUpperCase().contains('HD'),
+              ),
+              cnsub: hit.link.tags.any((tag) => tag.contains('字幕')),
+            ),
+        ];
+      });
+      // 与 JavDB 磁力落地同一套后续：自动离线一轮 + 会员探针。
+      unawaited(_runAutoOffline());
+      _probeVipOnce();
+    } catch (_) {
+      // 补位失败静默：磁力区保持空，不挡详情页。
+    }
   }
 
   /// JavdbMovie → 横卡行（与本地库行同形：vodId 用番号，点

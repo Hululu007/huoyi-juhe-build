@@ -14,6 +14,7 @@ import 'actress_db_manage_page.dart';
 import 'actress_film_library.dart';
 import 'actress_list_page.dart';
 import 'actress_magnet_enrich.dart';
+import 'actress_mjv_mapping.dart';
 import 'actress_models.dart';
 import 'actress_nvku_cache.dart';
 import 'actress_ranking_page.dart';
@@ -68,12 +69,17 @@ import 'whos_local_library.dart';
 /// 在线段只作尾段补充。
 
 /// 尾段链种类（首页作品流本地主流翻完后接的合并段）：
-/// - [missavOnly]：只接 MissAV 在线同分类一段；
-/// - [missavThenJavdbLatest]：时间轴分类——MissAV 同类在
+/// - [missavOnly]：只接在线同分类一段；
+/// - [missavThenJavdbLatest]：时间轴分类——在线同类在
 ///   前、JavDB 最新作品接后；
-/// - [missavThenJavdbUncensored]：无码流出——MissAV 无码
+/// - [missavThenJavdbUncensored]：无码流出——在线无码
 ///   流出在前、JavDB 无码分类接后（上一批 JavDB 对应类
 ///   的接法保留）；
+/// 在线第一段的供数方自 2026-11-30 演员库站点更新批起
+/// 按映射分工：映射得上的分类先 MJV、取空/失败回落
+/// MissAV（见 _fetchPrimaryStagePage 与 actress_mjv_
+/// mapping.dart），映射不上的与索引类照旧 MissAV。枚举
+/// 名沿用 missav 前缀（链形不变、只换第一段供数方）。
 /// - [none]：不挂尾段（搜索态、索引型分类）。
 enum _TailKind {
   none,
@@ -182,6 +188,13 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   var _tailStage = 0;
   var _tailPage = 1;
   var _tailDone = false;
+
+  /// 尾段第一段的 MJV 回落旗（2026-11-30 演员库站点更新
+  /// 批）：映射得上的分类第一段先问 MJV，第一页取空/失败
+  /// 就置此旗、本次浏览整段改走 MissAV（见
+  /// _fetchPrimaryStagePage）。随每次 reset 清零、不落盘
+  /// （缓存恢复后续翻时 MJV 会再试一次，无害）。
+  var _tailMjvFellBack = false;
   var _tailFetching = false;
   var _primaryDone = false;
   final _shownCodes = <String>{};
@@ -584,9 +597,10 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   bool _mergedHasMore(bool primaryHasMore) =>
       primaryHasMore || (_mergeEligible && !_tailDone);
 
-  /// MissAV 在线取一段的一页（尾段链第一段）：走仓库目录
-  /// 问 MissAV 站（内置 py 蜘蛛，分类 id 就是蜘蛛的
-  /// type_id），与 JavDB 段同一条取数路。
+  /// MissAV 在线取一段的一页：走仓库目录问 MissAV 站
+  /// （内置 py 蜘蛛，分类 id 就是蜘蛛的 type_id），与
+  /// JavDB 段同一条取数路。尾段链第一段的回落方（见
+  /// [_fetchPrimaryStagePage]）。
   Future<(List<Drama>, bool)> _fetchMissavStagePage(int page) async {
     final category = missavCategoryOf(_category);
     if (category == null) return (const <Drama>[], false);
@@ -602,6 +616,51 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     );
   }
 
+  /// MJV 在线取一段的一页（尾段链第一段的优先供数方，
+  /// 2026-11-30 演员库站点更新批）：问潮流蜘蛛（站点 id
+  /// 'chaoliu'）的 MJV 分类，[mjvTid] 是映射表
+  /// （actress_mjv_mapping.dart）给的分类 id。回法与
+  /// [_fetchMissavStagePage] 同形；取数失败在本层吞成取
+  /// 空（调度方据空回落 MissAV，不让 MJV 的失败把整段
+  /// 提前收尾）。
+  Future<(List<Drama>, bool)> _fetchMjvStagePage(
+    int page,
+    String mjvTid,
+  ) async {
+    try {
+      final result = await widget.repository.catalog(
+        'chaoliu',
+        page: page,
+        category: mjvTid,
+      );
+      if (result.items.isEmpty) return (const <Drama>[], false);
+      return (
+        [for (final drama in result.items) if (!_isShown(drama)) drama],
+        result.hasMore,
+      );
+    } catch (_) {
+      return (const <Drama>[], false);
+    }
+  }
+
+  /// 尾段链第一段的调度（2026-11-30 演员库站点更新批，
+  /// 照火蚁现行换法）：当前分类能映射到 MJV 且本次浏览
+  /// 还没回落时先问 MJV；MJV 第一页没出货（空或失败）置
+  /// 回落旗、整段改走 MissAV；映射不上的分类直接走
+  /// MissAV。后段（JavDB）不经这里、不受影响。
+  Future<(List<Drama>, bool)> _fetchPrimaryStagePage(int page) async {
+    final category = missavCategoryOf(_category);
+    if (category == null) return (const <Drama>[], false);
+    final mjvTid = mjvTailCategoryFor(category.tid);
+    if (mjvTid != null && !_tailMjvFellBack) {
+      if (page > 1) return _fetchMjvStagePage(page, mjvTid);
+      final (rows, hasMore) = await _fetchMjvStagePage(page, mjvTid);
+      if (rows.isNotEmpty) return (rows, hasMore);
+      _tailMjvFellBack = true;
+    }
+    return _fetchMissavStagePage(page);
+  }
+
   /// 尾段链取一段的一页（不改页面状态）：回 (作品, 本段是
   /// 否还有下一页)。取数失败按本段取空回（调度方进下一
   /// 段），不抛错。各段都按已摆番号去重。
@@ -612,12 +671,12 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     try {
       switch (_tailKind) {
         case _TailKind.missavOnly:
-          return await _fetchMissavStagePage(page);
+          return await _fetchPrimaryStagePage(page);
         case _TailKind.missavIndex:
           final (rows, hasMore) = await _fetchMissavStagePage(page);
           return ([for (final d in rows) _asIndexEntry(d)], hasMore);
         case _TailKind.missavThenJavdbLatest:
-          if (stage == 0) return await _fetchMissavStagePage(page);
+          if (stage == 0) return await _fetchPrimaryStagePage(page);
           final client = _javdbClient ??=
               widget.javdbClient ?? JavdbApiClient();
           final movies = await client.latestMovies(page: page);
@@ -628,7 +687,7 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
             true,
           );
         case _TailKind.missavThenJavdbUncensored:
-          if (stage == 0) return await _fetchMissavStagePage(page);
+          if (stage == 0) return await _fetchPrimaryStagePage(page);
           // JavDB 对应分类（Go 核 JavDB 站的 uncensored
           // 分类，走仓库目录同一条路）：上一批给无码建的
           // JavDB 对应段保留，挂在无码流出名下。
@@ -825,6 +884,7 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
       _tailStage = 0;
       _tailPage = 1;
       _tailDone = false;
+      _tailMjvFellBack = false;
       _primaryDone = false;
       _shownCodes.clear();
       // 进库不重载（2026-11-30 列表缓存令改版）：落盘缓
