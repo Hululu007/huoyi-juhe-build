@@ -9,7 +9,7 @@
 // 不注册；火蚁TV +40/+41 已因此丢过 244 站）。
 
 const String zakatvJarAsset = 'assets/jars/zakatv.jar';
-const String zakatvJarMd5 = 'fd800a963fde845dd0a5fe797d7d7516';
+const String zakatvJarMd5 = '7da768524fb909880271eeb5e60dbbb4';
 const String zakatvJarId = 'zakatv';
 const String youtubeJarAsset = 'assets/jars/youtube.jar';
 const String youtubeJarMd5 = 'd294ce251d3b2aa8528efff12cc4bf19';
