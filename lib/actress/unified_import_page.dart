@@ -95,8 +95,8 @@ class UnifiedImportListPage extends StatelessWidget {
                   'MYTV/db 里暂时没有可导入的文件（.db、.sql 或 .sql.gz）。'
                   '先把文件放进 MYTV/db 再回来，或者用下面「选择其他文件」。'
                   '文件明明在 MYTV/db 里却看不到时，多半是还没给读取权限：'
-                  '回数据库管理页给「全部文件访问权限」，或用外置库区的'
-                  '「授权文件夹读取」授权后，再回来这里。',
+                  '回数据库管理页外置库区点「开启所有文件访问权限」，'
+                  '或用同区的「授权文件夹读取」授权后，再回来这里。',
                   key: ValueKey('unified-import-empty'),
                   style: TextStyle(color: Neon.textDim, fontSize: 12.5),
                 ),

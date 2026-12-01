@@ -24,6 +24,16 @@ import 'actress_neon.dart';
 import 'actress_storage_access.dart';
 import 'unified_import_page.dart';
 
+/// 「开启所有文件访问权限」点击后的反馈文案（决策级，单测覆盖）：
+/// [ActressMytvBind.requestPermission] 回 true 只代表系统设置页
+/// 打开了，给引导文案；回 false（容器无承接方等）给手动路径
+/// 文案——两种情况都必须有中文反馈，不许点了没反应。
+String allFilesAccessFeedback({required bool opened}) => opened
+    ? '已打开系统设置页：在那里打开本应用的「所有文件访问权限」，'
+          '返回后会重新读取目录'
+    : '系统设置页打不开，请手动前往：系统设置 → 应用 → '
+          '凡人修仙观影传 → 权限，开启「所有文件访问权限」后返回本页';
+
 /// 统一数据库管理页（2026-11-27 双库批，全树唯一一份）：两个
 /// 入口共用——「我的」页的「数据库导入」行、演员库顶栏数据库
 /// 管理弹层里的「数据库管理页（导入/激活）」项。
@@ -1085,6 +1095,26 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
                     await _refresh();
                   },
                   child: const Text('授权单个数据库文件'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('dual-grant-all-files'),
+                  onPressed: () async {
+                    final opened = await ActressMytvBind.instance
+                        .requestPermission();
+                    if (!mounted) return;
+                    setState(() {
+                      _localMessage = allFilesAccessFeedback(opened: opened);
+                      _localError = null;
+                    });
+                    if (opened) {
+                      await ActressMytvBind.instance.ensureBound(
+                        refresh: true,
+                      );
+                      await _notifyLibraryChanged();
+                    }
+                    await _refresh();
+                  },
+                  child: const Text('开启所有文件访问权限'),
                 ),
               ],
             ],
