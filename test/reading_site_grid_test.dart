@@ -114,7 +114,7 @@ void main() {
       ('all', 1): ['全部里的书'],
       ('xuanhuan', 1): ['玄幻里的书'],
     });
-    Widget grid(String categoryId) => ReadingSiteGrid(
+    ReadingSiteGrid grid(String categoryId) => ReadingSiteGrid(
       key: ValueKey('grid-$categoryId'),
       siteId: 'aabook',
       zone: ReadingZone.novel,

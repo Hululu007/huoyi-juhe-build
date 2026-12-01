@@ -204,10 +204,7 @@ fn entry_item(entry: &Value, parent: &str, dir_remark: &str) -> Option<Value> {
 /// （`child[len(path.rstrip("/")) + 1:]`）。
 fn rel_name(frame_path: &str, child: &str) -> String {
     let base = frame_path.trim_end_matches('/');
-    child
-        .get(base.len() + 1..)
-        .unwrap_or(child)
-        .to_string()
+    child.get(base.len() + 1..).unwrap_or(child).to_string()
 }
 
 /// py detailContent 的集名处理：`#`、`$` 换成 `_`。

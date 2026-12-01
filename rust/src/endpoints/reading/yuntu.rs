@@ -122,7 +122,9 @@ fn urlencode_key(s: &str) -> String {
 fn chapters_remark(book: &Value) -> String {
     if let Some(chapters) = get(book, "chapters") {
         let truthy = match chapters {
-            Value::Number(n) => n.as_i64().is_some_and(|i| i != 0) || n.as_f64().is_some_and(|f| f != 0.0),
+            Value::Number(n) => {
+                n.as_i64().is_some_and(|i| i != 0) || n.as_f64().is_some_and(|f| f != 0.0)
+            }
             Value::String(s) => !s.is_empty(),
             Value::Bool(b) => *b,
             _ => false,

@@ -132,7 +132,11 @@ fn clean(raw: &str) -> String {
 
 /// py `_title`：先 `_clean`，再把 `#`、`$` 换成空格并 trim。
 fn title_clean(raw: &str) -> String {
-    clean(raw).replace('#', " ").replace('$', " ").trim().to_string()
+    clean(raw)
+        .replace('#', " ")
+        .replace('$', " ")
+        .trim()
+        .to_string()
 }
 
 /// py `_list` 的封面口径：`//` 开头补 `https:`，其余原样。
@@ -183,9 +187,7 @@ async fn list(keyword: &str, page: i64) -> ApiResult<Vec<Value>> {
 }
 
 pub(crate) async fn categories() -> ApiResult<Value> {
-    Ok(
-        json!({"categories": CLASSES.iter().map(|c| category_json(c, c)).collect::<Vec<_>>()}),
-    )
+    Ok(json!({"categories": CLASSES.iter().map(|c| category_json(c, c)).collect::<Vec<_>>()}))
 }
 
 pub(crate) async fn catalog(category_id: &str, page: i64) -> ApiResult<Value> {
@@ -270,16 +272,12 @@ pub(crate) async fn search(query: &str) -> ApiResult<Value> {
 fn parse_play_id(raw: &str) -> ApiResult<(String, String)> {
     let raw = raw.trim();
     let Some((bvid, cid)) = raw.split_once('|') else {
-        return Err(ApiError::BadRequest(
-            "哔哩哔哩听书该集没有播放地址".into(),
-        ));
+        return Err(ApiError::BadRequest("哔哩哔哩听书该集没有播放地址".into()));
     };
     let bvid = bvid.trim();
     let cid = cid.trim();
     if bvid.is_empty() || cid.is_empty() {
-        return Err(ApiError::BadRequest(
-            "哔哩哔哩听书该集没有播放地址".into(),
-        ));
+        return Err(ApiError::BadRequest("哔哩哔哩听书该集没有播放地址".into()));
     }
     Ok((bvid.to_string(), cid.to_string()))
 }
@@ -343,10 +341,7 @@ mod tests {
     #[test]
     fn clean_strips_tags_without_space() {
         // py _clean 用空串替换标签，标签两侧文字直接相连。
-        assert_eq!(
-            clean("<em class=\"keyword\">斗破</em>苍穹"),
-            "斗破苍穹"
-        );
+        assert_eq!(clean("<em class=\"keyword\">斗破</em>苍穹"), "斗破苍穹");
         assert_eq!(clean("  <b>白</b>眉大侠  "), "白眉大侠");
         assert_eq!(clean("纯文本"), "纯文本");
         assert_eq!(clean(""), "");

@@ -310,7 +310,10 @@ pub(crate) async fn detail(book_id: &str) -> ApiResult<Value> {
             "{AJAX}getBookMenu?bookId={book_id}&pageNum={page}&pageSize={EPISODE_PAGE_SIZE}&sortType=0"
         );
         let menu = get_json(&url).await?;
-        let rows = get(&menu, "list").and_then(arr_of).cloned().unwrap_or_default();
+        let rows = get(&menu, "list")
+            .and_then(arr_of)
+            .cloned()
+            .unwrap_or_default();
         if page == 1 {
             total_sections = int_of(&menu, &["sections"]);
         }
@@ -423,7 +426,10 @@ pub(crate) async fn play(video_id: &str) -> ApiResult<Value> {
             m
         }
     };
-    let rows = get(&root, "list").and_then(arr_of).cloned().unwrap_or_default();
+    let rows = get(&root, "list")
+        .and_then(arr_of)
+        .cloned()
+        .unwrap_or_default();
     let first = rows.first().filter(|r| obj_of(r).is_some());
     let Some(first) = first else {
         return Err(ApiError::Internal(msg));
