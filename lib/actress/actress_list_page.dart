@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../widgets/series_detail/moyi_detail_theme.dart';
 import 'actress_av_style.dart';
 import 'actress_avatar.dart';
 import 'actress_database.dart';
@@ -1669,9 +1670,12 @@ class _ActressListPageState extends State<ActressListPage> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.sort_rounded, size: 18),
+                const Icon(Icons.sort_rounded, size: 18, color: AvStyle.dim),
                 const SizedBox(width: 4),
-                Text(_sort.label),
+                Text(
+                  _sort.label,
+                  style: const TextStyle(color: AvStyle.warm, fontSize: 13),
+                ),
               ],
             ),
           ),
@@ -1692,6 +1696,14 @@ class _ActressListPageState extends State<ActressListPage> {
     // 版式令）；独立模式（showTitle）不需要。
     if (!widget.showTitle) _reportLeading();
     return Scaffold(
+      // 2026-12-02 真机实报修复：本页 Scaffold 原先没设底色、
+      // 默认吃主题 scaffoldBackgroundColor——浅色主题下是浅蓝
+      // 白 #EAF2F8，整片盖住宿主（女优库页）的 MoyiPageBack-
+      // ground 渐变，而本页文字全是 AvStyle 深底白字，结果
+      // 「白底白字看不见字」。改法：Scaffold 透明，内嵌时透
+      // 出宿主渐变（与页顶同底）；独立打开时 body 外层自铺
+      // 同款渐变（见 _withPageBackground）。
+      backgroundColor: Colors.transparent,
       // 2026-11-21 用户令：内嵌进女优库区域时宿主已有自己的顶栏，
       // 这里再渲染一个 AppBar 就是两条栏叠在一起（搜索框看着像压住了顶栏）。
       // 内嵌时改由 _buildEmbeddedToolbar 提供一条置顶工具栏。
@@ -1713,7 +1725,8 @@ class _ActressListPageState extends State<ActressListPage> {
             : Text('${overview.personsWithWorks} 位演员'),
         actions: _toolbarActions(),
       ),
-      body: Column(
+      body: _withPageBackground(
+        Column(
         children: [
           if (!widget.showTitle) _buildEmbeddedToolbar(colors),
           // 2026-11-22 用户令「把演员那一栏所有全部放最顶部」：全部/
@@ -1809,10 +1822,16 @@ class _ActressListPageState extends State<ActressListPage> {
                           : '正在后台导入数据库…已导入 '
                                 '${_sqlImportProgress!.statements} 条'
                                 '（${(_sqlImportProgress!.fraction * 100).toStringAsFixed(0)}%）',
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: const TextStyle(
+                        color: AvStyle.warm,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                   TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: AvStyle.accent,
+                    ),
                     onPressed: _cancelSqlImport,
                     child: const Text('取消'),
                   ),
@@ -1836,8 +1855,16 @@ class _ActressListPageState extends State<ActressListPage> {
             ),
           ),
         ],
+        ),
       ),
     );
+  }
+
+  /// 独立打开（showTitle）时给 body 铺 App 同款渐变底；内嵌
+  /// 时宿主女优库页已铺同一渐变，原样返回、透出宿主底（见
+  /// build 的 2026-12-02 注记）。
+  Widget _withPageBackground(Widget body) {
+    return widget.showTitle ? MoyiPageBackground(child: body) : body;
   }
 
 
@@ -1849,7 +1876,7 @@ class _ActressListPageState extends State<ActressListPage> {
       key: const ValueKey('actress-list-refresh'),
       tooltip: '刷新',
       visualDensity: VisualDensity.compact,
-      icon: const Icon(Icons.refresh_rounded),
+      icon: const Icon(Icons.refresh_rounded, color: AvStyle.text),
       onPressed: () {
         NvkuEntryCache.clearPersons();
         unawaited(_loadPage(reset: true));
@@ -1871,7 +1898,7 @@ class _ActressListPageState extends State<ActressListPage> {
               dimension: 18,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : const Icon(Icons.settings_outlined),
+          : const Icon(Icons.settings_outlined, color: AvStyle.text),
       onPressed: _openSettingsSheet,
     );
   }
@@ -1896,9 +1923,19 @@ class _ActressListPageState extends State<ActressListPage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.public_outlined, size: 18),
+                    const Icon(
+                      Icons.public_outlined,
+                      size: 18,
+                      color: AvStyle.dim,
+                    ),
                     const SizedBox(width: 2),
-                    Text(_source.label),
+                    Text(
+                      _source.label,
+                      style: const TextStyle(
+                        color: AvStyle.text,
+                        fontSize: 13,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1915,14 +1952,18 @@ class _ActressListPageState extends State<ActressListPage> {
     return TextField(
       key: const ValueKey('actress-search'),
       controller: _searchController,
+      // 输入字与提示字走 AvStyle 深底口径（2026-12-02）：页面
+      // 底已统一深色渐变，不再吃主题墨色。
+      style: const TextStyle(color: AvStyle.text),
       decoration: InputDecoration(
         hintText: '搜名字或番号：中文 / 日文 / SSIS-123 都行',
-        prefixIcon: const Icon(Icons.search_rounded),
+        hintStyle: const TextStyle(color: AvStyle.dim),
+        prefixIcon: const Icon(Icons.search_rounded, color: AvStyle.dim),
         suffixIcon: _query.isEmpty
             ? null
             : IconButton(
                 tooltip: '清除搜索',
-                icon: const Icon(Icons.clear_rounded),
+                icon: const Icon(Icons.clear_rounded, color: AvStyle.dim),
                 onPressed: () => _searchController.clear(),
               ),
         border: const OutlineInputBorder(),
@@ -1943,7 +1984,8 @@ class _ActressListPageState extends State<ActressListPage> {
     if (external && leadingLifted) return const SizedBox.shrink();
     return Container(
       key: const ValueKey('actress-embedded-toolbar'),
-      color: Theme.of(context).scaffoldBackgroundColor,
+      // 不再自涂主题 scaffold 底色（2026-12-02）：那层浅色正
+      // 是「白底」来源之一，本行直接透出页面渐变底。
       padding: EdgeInsets.fromLTRB(external ? 12 : 10, 6, 2, 0),
       child: Row(
         children: [
@@ -1953,10 +1995,10 @@ class _ActressListPageState extends State<ActressListPage> {
               _overview == null
                   ? '演员库'
                   : '${_overview!.personsWithWorks} 位演员',
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: colors.onSurfaceVariant,
+                color: AvStyle.dim,
               ),
             ),
             ..._toolbarActions(),
@@ -2075,7 +2117,7 @@ class _ActressListPageState extends State<ActressListPage> {
           Text(
             '加载失败：$_loadError',
             key: const ValueKey('actress-list-load-error'),
-            style: TextStyle(color: colors.onSurfaceVariant),
+            style: const TextStyle(color: AvStyle.warm),
           ),
           const SizedBox(height: 12),
           FilledButton(
@@ -2099,28 +2141,31 @@ class _ActressListPageState extends State<ActressListPage> {
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       padding: const EdgeInsets.fromLTRB(10, 2, 2, 2),
       decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
+        // 深底上的字段填充（2026-12-02 配色对齐）：不再用主题
+        // 浅色容器面，条内文字一并走 AvStyle。
+        color: AvStyle.fieldFill,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.storage_rounded,
-            size: 15,
-            color: colors.onSurfaceVariant,
-          ),
+          Icon(Icons.storage_rounded, size: 15, color: AvStyle.dim),
           const SizedBox(width: 6),
           const Expanded(
             child: Text(
               '还没有导入数据库，先显示 JavDB 名单',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AvStyle.text,
+              ),
             ),
           ),
           TextButton(
             key: const ValueKey('actress-list-no-db-import'),
             style: TextButton.styleFrom(
+              foregroundColor: AvStyle.accent,
               minimumSize: const Size(0, 28),
               padding: const EdgeInsets.symmetric(horizontal: 6),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -2131,6 +2176,7 @@ class _ActressListPageState extends State<ActressListPage> {
           TextButton(
             key: const ValueKey('actress-list-no-db-manage'),
             style: TextButton.styleFrom(
+              foregroundColor: AvStyle.accent,
               minimumSize: const Size(0, 28),
               padding: const EdgeInsets.symmetric(horizontal: 6),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -2169,11 +2215,15 @@ class _ActressListPageState extends State<ActressListPage> {
             children: [
               Text(
                 '这个分类的名单还在准备中',
-                style: TextStyle(color: colors.onSurfaceVariant),
+                style: TextStyle(color: AvStyle.dim),
               ),
               const SizedBox(height: 12),
               OutlinedButton(
                 key: const ValueKey('actress-list-facets-retry'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AvStyle.accent,
+                  side: const BorderSide(color: AvStyle.border),
+                ),
                 onPressed: () {
                   unawaited(_loadCategoryFacets());
                   _reloadAfterFilterChange();
@@ -2193,10 +2243,7 @@ class _ActressListPageState extends State<ActressListPage> {
           ? '该站暂无匹配人物'
           : '暂无人物';
       return Center(
-        child: Text(
-          emptyText,
-          style: TextStyle(color: colors.onSurfaceVariant),
-        ),
+        child: Text(emptyText, style: TextStyle(color: AvStyle.dim)),
       );
     }
     // 按名字排序时按姓名首字母分组显示（通讯录式）；JavDB
@@ -2324,10 +2371,7 @@ class _ActressListPageState extends State<ActressListPage> {
     if (_siteWorks.isEmpty) {
       final emptyText = _query.isNotEmpty ? '没有找到“$_query”' : '这个站暂时取不到作品';
       return Center(
-        child: Text(
-          emptyText,
-          style: TextStyle(color: colors.onSurfaceVariant),
-        ),
+        child: Text(emptyText, style: TextStyle(color: AvStyle.dim)),
       );
     }
     return GridView.builder(
@@ -2375,7 +2419,7 @@ class _ActressListPageState extends State<ActressListPage> {
                 entry.key,
                 key: ValueKey('actress-group-${entry.key}'),
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
+                  color: AvStyle.dim,
                   fontWeight: FontWeight.bold,
                 ),
               ),

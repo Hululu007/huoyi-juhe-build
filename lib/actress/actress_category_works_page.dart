@@ -345,7 +345,16 @@ class _ActressCategoryWorksPageState
         ? widget.category.name
         : '$actress · ${widget.category.name}';
     return Scaffold(
+      // 2026-12-02 配色对齐（与名单页同病同修）：本页原先没设
+      // 底色、默认吃主题浅色面，而页内文字走 AvStyle 深底口
+      // 径（dim 次字、卡标题），浅色主题下同样「浅底＋白字」。
+      // 照详情页口径：Scaffold 与 AppBar 都用 AvStyle.bg。
+      backgroundColor: AvStyle.bg,
       appBar: AppBar(
+        backgroundColor: AvStyle.bg,
+        foregroundColor: AvStyle.text,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         title: Text(title),
         actions: [
           Center(
@@ -374,9 +383,17 @@ class _ActressCategoryWorksPageState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(error, textAlign: TextAlign.center),
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AvStyle.warm),
+            ),
             const SizedBox(height: 12),
             OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AvStyle.accent,
+                side: const BorderSide(color: AvStyle.border),
+              ),
               onPressed: () => unawaited(_load()),
               child: const Text('重试'),
             ),
@@ -395,6 +412,10 @@ class _ActressCategoryWorksPageState
             ),
             const SizedBox(height: 12),
             OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AvStyle.accent,
+                side: const BorderSide(color: AvStyle.border),
+              ),
               onPressed: () => unawaited(_load()),
               child: const Text('重试'),
             ),
@@ -472,7 +493,11 @@ class _CategoryWorkCard extends StatelessWidget {
             item.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, height: 1.25),
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.25,
+              color: AvStyle.text,
+            ),
           ),
           Text(
             [
