@@ -242,9 +242,14 @@ class FakeNativePlayer extends NativePlayer {
   int width;
   int height;
 
+  /// 原生上报的旋转修正（编码尺寸之外单独给），与生产
+  /// `videoRotationCorrection` 同口径：90/270 时显示宽高互换。
+  int rotationCorrection;
+
   FakeNativePlayer({
     this.width = 1920,
     this.height = 1080,
+    this.rotationCorrection = 0,
     // 传 [Duration.zero] 模拟「create 完成时还不知道时长」：之后用
     // [emitDuration] 补发 `duration` 事件。
     this.totalDuration = const Duration(minutes: 2),
@@ -298,6 +303,8 @@ class FakeNativePlayer extends NativePlayer {
   int get videoWidth => width;
   @override
   int get videoHeight => height;
+  @override
+  int get videoRotationCorrection => rotationCorrection;
   @override
   Stream<Duration> get positionStream => positions.stream;
   @override

@@ -11,6 +11,7 @@ import 'package:lottie/lottie.dart';
 import '../models/audio_extra.dart';
 import '../models/media_item.dart';
 import '../services/episode_source_cache.dart';
+import '../services/fullscreen_orientation.dart';
 import '../services/native_player.dart';
 import '../services/playback_format.dart';
 import '../services/playback_gesture_levels.dart';
@@ -559,18 +560,6 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   bool _splitHintVisible = false;
   Timer? _splitHintTimer;
 
-  /// 横版片源的全屏方向：manifest 把 `ShortSeriesLandActivity` 锁成
-  /// `userLandscape`，横版片源照旧横过来。
-  ///
-  /// Note: .agents/notes/implemented/bug-fix/2026-10-19-fullscreen-landscape-alignment.md
-  static const _fullScreenLandscapeOrientations = [
-    DeviceOrientation.landscapeLeft,
-    DeviceOrientation.landscapeRight,
-  ];
-
-  /// 竖版片源（短剧主流形态）的全屏方向：铺满竖屏，不强行横过来。
-  static const _fullScreenPortraitOrientations = [DeviceOrientation.portraitUp];
-
   double get _panelFraction => _panelExtent.value;
 
   /// 视频区宽度：分屏左右分栏时只有左半区，不能用整窗宽度映射进度。
@@ -617,15 +606,19 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   /// 尺寸未知时返回 null，即不发新请求、保持当前方向。未知在连播切集时
   /// 最常见（新播放器还没解码）：无论按哪边兜底，都会让正在看的方向突然
   /// 翻一下（issue #59 是竖屏兜底造成的回弹）。
-  List<DeviceOrientation>? get _fullScreenOrientationsForSource {
-    if (_entryLandscape) return _fullScreenLandscapeOrientations;
-    final width = widget.player?.videoWidth ?? 0;
-    final height = widget.player?.videoHeight ?? 0;
-    if (width <= 0 || height <= 0) return null;
-    return height > width
-        ? _fullScreenPortraitOrientations
-        : _fullScreenLandscapeOrientations;
-  }
+  ///
+  /// 宽高必须按**显示**尺寸比：原生上报的是编码尺寸，带 90/270 旋转
+  /// 元数据的片源显示宽高与编码宽高互换——此前直接比编码宽高，这类
+  /// 片源（编码竖版、实际横着放）进全屏会被钉回竖屏。决策抽到
+  /// [fullscreenOrientationsFor] 与测试共用，旋转口径与
+  /// `NativePlayer.displayAspectRatio` 一致。
+  List<DeviceOrientation>? get _fullScreenOrientationsForSource =>
+      fullscreenOrientationsFor(
+        entryLandscape: _entryLandscape,
+        videoWidth: widget.player?.videoWidth ?? 0,
+        videoHeight: widget.player?.videoHeight ?? 0,
+        rotationCorrection: widget.player?.videoRotationCorrection ?? 0,
+      );
 
   String get _episodeTitle => widget.episodes.isEmpty
       ? '暂无剧集'
