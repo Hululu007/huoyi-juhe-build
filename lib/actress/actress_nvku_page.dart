@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/actress_drop_service.dart';
+import '../widgets/series_detail/moyi_detail_theme.dart';
 import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
 import 'actress_adapter_models.dart';
@@ -111,6 +112,10 @@ class ActressNvkuPage extends StatefulWidget {
   final AppRepository repository;
   final LocalStore store;
   final ActressDatabase? database;
+
+  /// 历史参数：原控制顶栏「库名标题行」显隐；标题行已按
+  /// 2026-12-01 用户令整行删除，本参数保留兼容既有调用方、
+  /// 不再生效（顶栏恒只出搜索行）。
   final bool showTitle;
 
   /// 影视库服务（标签读库用）：不传时页内自己建一个
@@ -272,11 +277,6 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   /// 一个（绑 MYTV/db 的库）；[_ownsFilmService] 为真时退出关掉。
   FilmLibraryService? _filmService;
   var _ownsFilmService = false;
-
-  /// 顶部库名标题（2026-11-24 文件夹视图）：当前读的是哪个库的
-  /// 文件名（例如“女优库.db”），只当标题/标识，不做分类；没绑上
-  /// 库、或库打不开时为空，顶栏回落显示“女优库”。
-  var _dbTitle = '';
 
   /// 当前库文件指纹（路径 + mtime + 大小，见 [NvkuEntryCache.dbStamp]）：
   /// 文件夹/标签/分类缓存的 key 成分，库文件一变就自然失效、重查。
@@ -559,10 +559,12 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     );
   }
 
-  /// 打开影视库服务并取库名标题、标签列表：库打不开（没绑库/
-  /// 文件不存在）时标题留空、标签留空，不抛错、不挡后面的
-  /// 作品加载。（类型文件夹视图已随底部「分类」页签撤下，
-  /// 2026-11-26 用户令，本方法不再加载文件夹。）
+  /// 打开影视库服务并记下库文件指纹：库打不开（没绑库/文件
+  /// 不存在）时不抛错、不挡后面的作品加载。（原先这里还顺
+  /// 带取库文件名给顶栏标题用；标题行已按 2026-12-01 用户
+  /// 令整行删除，库名不再有展示面，指纹逻辑保留。类型文件
+  /// 夹视图已随底部「分类」页签撤下，2026-11-26 用户令，
+  /// 本方法不再加载文件夹。）
   Future<void> _loadFilmLibrary() async {
     final service = _filmService;
     if (service == null) return;
@@ -570,11 +572,6 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     // 开库后记下库文件指纹：文件夹/标签/分类缓存的 key 成分，库文件
     // 一变（同步写库、用户换文件）缓存就自然失效、重查。
     _dbStamp = NvkuEntryCache.dbStamp(result.dbPath);
-    if (!mounted) return;
-    if (result.error == null && result.displayPath.isNotEmpty) {
-      final name = result.displayPath.split('/').last.trim();
-      if (name.isNotEmpty) setState(() => _dbTitle = name);
-    }
   }
 
   /// 主流作品的番号登记（JavDB 合并段去重用）。
@@ -1344,37 +1341,42 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // 2026-11-26 照 AvPlay 截图改浅色：白底（本模块三屏统一）。
-      backgroundColor: AvStyle.bg,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            _topBar(),
-            // 入口行提升到页面级常驻（2026-11-29 用户令删底部
-            // 导航后，这里是唯一的页签切换入口）：它原来埋在
-            // 首页列表内部，切到女优/收藏页就看不见，先对齐
-            // 再删底栏。
-            // 源切换条已撤（2026-11-29 合并令）：合并视图是
-            // 唯一门面，顶部不再有按来源切换的入口。
-            if (_query.isEmpty) _entranceRow(),
-            Expanded(
-              // 进库不重载（内层）：三个页签用 IndexedStack 常驻，切走
-              // 再回来状态还在——女优列表页不再每次重跑 _bootstrap，
-              // 首页的滚动位置也保住。女优 tab 第一次点到时才建
-              // （_actressTabVisited），不提前跑它的开库流程。
-              child: IndexedStack(
-                index: _tab,
-                children: [
-                  _homeTab(),
-                  _actressTabVisited
-                      ? _actressTab()
-                      : const SizedBox.shrink(),
-                  _favoriteTab(),
-                ],
+      // 2026-12-01 用户令：背景改用 App 同款魔蚁深紫蓝渐变
+      // （MoyiPageBackground，全 App 页面背景的正路取法），
+      // 不再用 AvPlay 浅色白底；Scaffold 本体透明、渐变铺在
+      // body 外层。
+      backgroundColor: Colors.transparent,
+      body: MoyiPageBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _topBar(),
+              // 入口行提升到页面级常驻（2026-11-29 用户令删底部
+              // 导航后，这里是唯一的页签切换入口）：它原来埋在
+              // 首页列表内部，切到女优/收藏页就看不见，先对齐
+              // 再删底栏。
+              // 源切换条已撤（2026-11-29 合并令）：合并视图是
+              // 唯一门面，顶部不再有按来源切换的入口。
+              if (_query.isEmpty) _entranceRow(),
+              Expanded(
+                // 进库不重载（内层）：三个页签用 IndexedStack 常驻，切走
+                // 再回来状态还在——女优列表页不再每次重跑 _bootstrap，
+                // 首页的滚动位置也保住。女优 tab 第一次点到时才建
+                // （_actressTabVisited），不提前跑它的开库流程。
+                child: IndexedStack(
+                  index: _tab,
+                  children: [
+                    _homeTab(),
+                    _actressTabVisited
+                        ? _actressTab()
+                        : const SizedBox.shrink(),
+                    _favoriteTab(),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1389,72 +1391,21 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     });
   }
 
-  /// 顶栏（2026-11-26 照 AvPlay 截图改浅色：白底 + 浅灰底边，
-  /// 搜索框浅灰填充；结构不变——搜索框本来就嵌在顶栏里、
-  /// showTitle=false 内嵌时宿主已有自己的顶栏，再套一层
-  /// AppBar 会叠两条栏）。
+  /// 顶栏：只剩搜索行（+ 女优 tab 时左侧的演员库信息与搜索
+  /// 行右侧的设置齿轮）。原第一行「库文件名标题 + 在线/本地
+  /// 徽标 + 刷新钮」已按 2026-12-01 用户令整行删除——连同它
+  /// 后面的 8dp 间隔一并去掉、不留空带，搜索行直接顶到页
+  /// 首，顶栏容器只保留与同页一致的常规内边距（12/8/12/9）。
+  /// 背景透明，透出身后的 App 同款渐变底（见 build 的
+  /// MoyiPageBackground），只留一条底边线分隔。
   Widget _topBar() {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
       decoration: const BoxDecoration(
-        color: AvStyle.bg,
         border: Border(bottom: BorderSide(color: AvStyle.border)),
       ),
       child: Column(
         children: [
-          // 2026-11-22 用户令（顶栏合并全部在顶部）：这一页嵌在片库顶栏
-          // 里时（showTitle=false），外层已经有品牌条了，这里不能再出
-          // 一条“女优库 + 本地库 + 刷新”，只留搜索框，避免两条顶栏。
-          if (widget.showTitle) ...[
-            Row(
-            children: [
-              Flexible(
-                child: Text(
-                  // 2026-11-24 文件夹视图：顶栏标题显示当前数据库名
-                  // （例如“女优库.db”），只当标题/标识、说明现在读
-                  // 的是哪个库；库名不做分类（老令不变）。没绑上库时
-                  // 回落显示“女优库”。
-                  _dbTitle.isEmpty ? '女优库' : _dbTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AvStyle.text,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .5,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AvStyle.accentSoft,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  _offline ? '本地库' : '在线 + 本地',
-                  style: const TextStyle(
-                    color: AvStyle.accent,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              IconButton(
-                tooltip: '刷新',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.refresh_rounded, color: AvStyle.dim, size: 20),
-                onPressed: () {
-                  // 整页刷新（清会话缓存重查）。
-                  unawaited(_boot(refresh: true));
-                },
-              ),
-            ],
-          ),
-            const SizedBox(height: 8),
-          ],
           Row(
             children: [
               // 女优 tab 的左上角信息（2026-11-29 版式令）：
@@ -1597,7 +1548,7 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   }
 
   /// 快捷入口行（2026-11-26 照 AvPlay 首页入口排的摆法）：
-  /// 白色圆角方块（浅边）里图标在上、文字在下，一排四个：
+  /// 圆角方块（魔蚁卡片装饰）里图标在上、文字在下，一排四个：
   /// 全部 / 女优 / 排行榜 / 收藏。AvPlay 那排第四个是「磁力」，
   /// 我们没有磁力功能，不编——换成排行榜（与女优页签内工具栏
   /// 奖杯钮打开的是同一个页）；「全部」回首页最新上架。
@@ -1620,18 +1571,10 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
           borderRadius: BorderRadius.circular(14),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 6),
-            decoration: BoxDecoration(
-              color: AvStyle.bg,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AvStyle.border),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x0D000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
+            // 2026-12-01 背景同款化：入口卡改用 App 现成的魔蚁
+            // 卡片装饰（白 alpha 填充 + 紫描边），替原浅色白卡 +
+            // 浅边 + 黑影。
+            decoration: moyiCardDecoration(radius: 14),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2008,34 +1951,26 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   }
 
   Widget _actressTab() {
-    // 2026-11-26 照 AvPlay 截图改浅色：女优列表页本体走
-    // colorScheme，把浅色主题只套在这一页签子树上，本模块
-    // 三屏观感统一（它自带的深色霓虹小部件不在内嵌路径上）。
-    return Theme(
-      data: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: AvStyle.accent,
-          brightness: Brightness.light,
-        ),
-        scaffoldBackgroundColor: AvStyle.bg,
-      ),
-      child: ActressListPage(
-        key: ValueKey('nvku-actress-list-$_dbEpoch'),
-        repository: widget.repository,
-        store: widget.store,
-        database: widget.database,
-        showTitle: false,
-        // 2026-11-21 用户令：女优页签里不许再冒第二个搜索框——搜索只用
-        // 顶栏那一条，本页监听同一个输入框（搜索框置顶、不随列表滚）。
-        externalSearch: _search,
-        // 左上角信息（演员库/人数 + 地球站点筛选）报给本页
-        // 顶栏搜索行左侧摆（2026-11-29 版式令）。
-        onLeadingChanged: _onActressLeadingChanged,
-        // 设置去重（2026-11-29）：名单页把自己的设置弹窗
-        // 打开函数报上来，本页齿轮弹层里并作一行，名单页
-        // 性别行不再另摆齿轮。
-        onSettingsOpener: (opener) => _actressSettingsOpener = opener,
-      ),
+    // 2026-12-01 背景同款化：原先给这一页签子树强套浅色
+    // ThemeData（照 AvPlay 浅色观感统一）已撤——女优列表页
+    // 直接吃 App 环境主题（深色），与本页渐变底同口径；它
+    // 自带的深色霓虹小部件不在内嵌路径上。
+    return ActressListPage(
+      key: ValueKey('nvku-actress-list-$_dbEpoch'),
+      repository: widget.repository,
+      store: widget.store,
+      database: widget.database,
+      showTitle: false,
+      // 2026-11-21 用户令：女优页签里不许再冒第二个搜索框——搜索只用
+      // 顶栏那一条，本页监听同一个输入框（搜索框置顶、不随列表滚）。
+      externalSearch: _search,
+      // 左上角信息（演员库/人数 + 地球站点筛选）报给本页
+      // 顶栏搜索行左侧摆（2026-11-29 版式令）。
+      onLeadingChanged: _onActressLeadingChanged,
+      // 设置去重（2026-11-29）：名单页把自己的设置弹窗
+      // 打开函数报上来，本页齿轮弹层里并作一行，名单页
+      // 性别行不再另摆齿轮。
+      onSettingsOpener: (opener) => _actressSettingsOpener = opener,
     );
   }
 

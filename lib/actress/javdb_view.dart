@@ -341,7 +341,7 @@ class _JavdbActorPageState extends State<JavdbActorPage> {
                       name: actor.name,
                       candidates: [actor.avatarUrl],
                       placeholder: Container(
-                        color: const Color(0xFFF0EDE9),
+                        color: AvStyle.softBg,
                         alignment: Alignment.center,
                         child: const Icon(
                           Icons.image_outlined,
