@@ -861,6 +861,9 @@ fn resolve_video_source_direct(parsed: &ParsedVideoResponse) -> VideoSourceResol
             }
             VideoSourceResolution::CodecRejected => codec_rejected = true,
             VideoSourceResolution::NotFound => {}
+            // 该 model 定不了性：与 NotFound 同口径继续扫其余 model，
+            // 最终定性交给下面的 parsed-URL 匹配与调用方的回退探测。
+            VideoSourceResolution::Inconclusive => {}
         }
     }
     if parsed.models.iter().any(model_needs_fallback) {
@@ -875,6 +878,8 @@ fn resolve_video_source_direct(parsed: &ParsedVideoResponse) -> VideoSourceResol
         VideoSourceResolution::CodecRejected => VideoSourceResolution::CodecRejected,
         VideoSourceResolution::NotFound if codec_rejected => VideoSourceResolution::CodecRejected,
         VideoSourceResolution::NotFound => VideoSourceResolution::NotFound,
+        // 定不了性不是缺源：原样穿透，让调用方按整链未定处理。
+        VideoSourceResolution::Inconclusive => VideoSourceResolution::Inconclusive,
     }
 }
 
@@ -925,6 +930,9 @@ async fn resolve_video_source_fallback_status(
                 }
                 VideoSourceResolution::CodecRejected => codec_rejected = true,
                 VideoSourceResolution::NotFound => conclusive = false,
+                // 回退数据定不了性：与 NotFound 同口径记为未定局，
+                // 函数尾部据此回 Inconclusive。
+                VideoSourceResolution::Inconclusive => conclusive = false,
             },
             Err(_) => conclusive = false,
         }
@@ -936,6 +944,9 @@ async fn resolve_video_source_fallback_status(
             }
             VideoSourceResolution::CodecRejected => codec_rejected = true,
             VideoSourceResolution::NotFound => {}
+            // 直解定不了性：不能据此断言缺源，记为未定局，
+            // 函数尾部据此回 Inconclusive。
+            VideoSourceResolution::Inconclusive => conclusive = false,
         }
     }
     if !conclusive {
