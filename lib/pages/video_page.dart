@@ -13,6 +13,7 @@ import '../services/site_thumb_cache.dart';
 import '../services/site_library.dart';
 import '../services/source_registry.dart';
 import '../services/video_zone_display_names.dart';
+import '../services/zone_source_gate.dart';
 import '../widgets/home/drama_site_grid.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/series_detail/moyi_detail_theme.dart';
@@ -546,10 +547,15 @@ class _VideoPageState extends State<VideoPage> {
     final loadFailureHint =
         await SiteLibraryService.instance.bundledLoadFailureHintZh();
     if (!mounted) return;
-    // 站全空时也开弹窗（2026-11-29 批）：弹窗右上角有导入入
-    // 口，全 0 状态下用户正需要它去导入/等自愈后的站回来；
-    // 旧实现 entries 为空直接 return，弹窗根本打不开。
-    if (!mounted) return;
+    // 源分区定版（2026-12-01）：可切换的影视站为 0、或只有当前
+    // 在用这一个时不弹列表——只做一次当前站回落校正就返回。
+    // 这取代 2026-11-29「站全空时也开弹窗（靠弹窗右上角导入
+    // 入口）」的旧行为：导入入口仍在「站源管理」，且影视站 ≥2
+    // 时弹窗与导入钮照旧。
+    if (!shouldOpenZoneSourcePicker(entries.length)) {
+      await _fallBackVideoZoneSiteIfHidden();
+      return;
+    }
     SiteGridEntry? landing;
     for (final id in landOnSiteIds) {
       landing = entries.where((entry) => entry.id == id).firstOrNull;

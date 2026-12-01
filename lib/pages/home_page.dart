@@ -26,6 +26,7 @@ import '../services/home_continue_preferences.dart';
 import '../services/home_page_affinity.dart';
 import '../services/library_store.dart';
 import '../services/video_category_tags.dart';
+import '../services/zone_source_gate.dart';
 import '../widgets/home/drama_site_grid.dart';
 import '../widgets/home/home_film_zone.dart';
 import '../widgets/home/home_moyi_card.dart';
@@ -319,6 +320,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     for (final id in landOnSiteIds) {
       landing = entries.where((entry) => entry.id == id).firstOrNull;
       if (landing != null) break;
+    }
+    // 源分区定版（2026-12-01）：可切换的影视站为 0、或只有当前
+    // 在用这一个时不弹列表——只做一次当前站回落校正（刚导入唯一
+    // 新站时它在这里成为当前站）就返回，点按不弹空列表。
+    if (!shouldOpenZoneSourcePicker(entries.length)) {
+      await _fallBackFilmSiteIfHidden();
+      return;
     }
     final picked = await showSiteGridDialog(
       context: context,
@@ -791,7 +799,11 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   /// 品牌行。横滑切分类时它不跟着走：它属于「页面」，不属于「内容」。
   /// 短剧分类下品牌行副标题是短剧站点名，影视分类下是影视站点名
-  /// （走影视区站表，点头像切影视站）；其余分类头像点按切短剧站。
+  /// （走影视区站表，点头像切影视站）。头像点按按源分区定版
+  /// （2026-12-01）分流：影视切影视站、短剧/推荐/漫剧切短剧站，
+  /// 小说/听书/漫画/网盘没有单站切换面，头像不可点、不弹列表
+  /// （决策在 services/zone_source_gate.dart；旧实现除影视外一律
+  /// 弹短剧站表，在小说/听书分类下点头像弹出短剧源，是混列根源）。
   SliverToBoxAdapter _heroSliver(int tabIndex) {
     final label = tabIndex >= 0 && tabIndex < homeCategories.length
         ? homeCategories[tabIndex].label
@@ -808,7 +820,11 @@ class _HomePageState extends ConsumerState<HomePage> {
               : label == '影视'
               ? _filmSiteName
               : label,
-          onSiteTap: label == '影视' ? _openFilmSiteList : _openSiteList,
+          onSiteTap: switch (homeAvatarSiteActionForTabLabel(label)) {
+            HomeAvatarSiteAction.film => _openFilmSiteList,
+            HomeAvatarSiteAction.drama => _openSiteList,
+            HomeAvatarSiteAction.none => null,
+          },
         ),
       ),
     );
@@ -860,6 +876,12 @@ class _HomePageState extends ConsumerState<HomePage> {
       landing = entries.where((entry) => entry.id == id).firstOrNull;
       if (landing != null) break;
     }
+    // 源分区定版（2026-12-01）：可切换的短剧站为 0、或只有当前
+    // 在用这一个时不弹列表——只做一次当前站回落校正就返回。
+    if (!shouldOpenZoneSourcePicker(entries.length)) {
+      await _fallBackDramaSiteIfHidden();
+      return;
+    }
     final picked = await showSiteGridDialog(
       context: context,
       sites: entries,
@@ -876,22 +898,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (!mounted) return;
     if (picked == null) {
       // 弹窗里删/藏了当前站：当前站不在可见表里就回落到首站，别留野 id。
-      final fresh = _shortDramaPickerSites();
-      final resolved = resolveCurrentSiteId(
-        _dramaSiteId,
-        [for (final site in fresh) site.id],
-      );
-      if (resolved != null && resolved != _dramaSiteId) {
-        await DramaSitePreferences.save(resolved);
-        if (mounted) {
-          setState(() {
-            _dramaSiteId = resolved;
-            _dramaCategoryId = dramaSiteById(resolved).categories.first.id;
-            _engineCategories = null;
-            _engineCategoriesSiteId = '';
-          });
-        }
-      }
+      await _fallBackDramaSiteIfHidden();
       return;
     }
     await DramaSitePreferences.save(picked);
@@ -903,6 +910,25 @@ class _HomePageState extends ConsumerState<HomePage> {
         _engineCategoriesSiteId = '';
       });
     }
+  }
+
+  /// 当前短剧站已不在可见表里（弹窗里删/藏、或没弹列表前表已变）
+  /// 时回落到可见表首站并持久化；还在表里就不动。
+  Future<void> _fallBackDramaSiteIfHidden() async {
+    final fresh = _shortDramaPickerSites();
+    final resolved = resolveCurrentSiteId(
+      _dramaSiteId,
+      [for (final site in fresh) site.id],
+    );
+    if (resolved == null || resolved == _dramaSiteId) return;
+    await DramaSitePreferences.save(resolved);
+    if (!mounted) return;
+    setState(() {
+      _dramaSiteId = resolved;
+      _dramaCategoryId = dramaSiteById(resolved).categories.first.id;
+      _engineCategories = null;
+      _engineCategoriesSiteId = '';
+    });
   }
 
   /// 短剧区切换弹窗的站表（与 [_openSiteList] 同一份过滤）：只列短剧站，
