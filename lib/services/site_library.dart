@@ -1314,6 +1314,20 @@ class SiteLibraryService {
     final stamp =
         '${stat.modified.millisecondsSinceEpoch}:${stat.size}';
     if (!force && _imported && _stamp == stamp) return;
+    // 冷启复用（2026-12-02 站点重载修复）：上面的文件戳捷径只
+    // 在进程内成立（_imported/_stamp 都是内存态），冷启恒不命
+    // 中——此前每次打开 App 都无条件全量读库（光 station_code
+    // 的 code_text 就 31MB 级，经 sqflite 整表过通道再丢弃，
+    // 代码文件明明都在盘上）。全量读成功后已把站表索引连同
+    // 库文件内容指纹（sha256）落盘，这里先验指纹：内容没变
+    // 且索引里的代码/ext 文件都在盘上，就免开库直接复用站
+    // 表；任一不符穿落下面的全量读（读成后刷新索引）。
+    if (!force && await _tryRestoreDbIndex(dir, dbFile, stat)) {
+      try {
+        await roster();
+      } catch (_) {}
+      return;
+    }
     SiteLibrarySqlExecutor? executor;
     try {
       executor = await _readExecutorFactory(dbFile.path);
@@ -1391,6 +1405,9 @@ class SiteLibraryService {
       _libraryFileSizeBytes = stat.size;
       _stamp = stamp;
       await _assembleLiveSources();
+      // 全量读成才落索引（失败路径在 catch 里，绝不写——加载
+      // 失败不得落「已加载」标记，下次打开照常重试全量读）。
+      unawaited(_writeDbIndexCache(dir, dbFile, stations, version));
     } catch (error, stack) {
       // 库打不开/结构不对：回名单态，不让坏库拖死启动。但绝
       // 不再无声（2026-11-29 +3 真机全 0 复盘）：此前这处全吞
@@ -1647,6 +1664,13 @@ class SiteLibraryService {
   /// 索引缓存格式版本：字段有增删就加一，旧缓存自动作废。
   static const _stationCacheFormat = 2;
 
+  /// 盘上库站表索引文件名（与库文件内容指纹绑定）：load() 全量
+  /// 读库成功后落盘，下次冷启先验指纹、命中就免开库复用站表。
+  static const _dbIndexFileName = 'stations_index_db.json';
+
+  /// 盘上库索引格式版本：字段有增删就加一，旧索引自动作废。
+  static const _dbIndexFormat = 1;
+
   /// 读站表索引缓存（2026-12-01 快路）：资产内容戳对得上、且每站
   /// 的代码文件都真在盘上，才认这份缓存；任一不满足就返回 false
   /// 走完整解析重装（缓存坏/代码被清都自愈）。
@@ -1715,6 +1739,99 @@ class SiteLibraryService {
       ).writeAsString(jsonEncode(payload), flush: true);
     } catch (error) {
       AppLog.w('site-library', '站表索引缓存写失败（不影响本次装载）', error: error);
+    }
+  }
+
+  /// 文件内容指纹（流式 sha256，不整读进内存；与 app_update
+  /// 的包指纹同款算法）。
+  Future<String> _streamedSha256(File file) async {
+    final digest = await sha256.bind(file.openRead()).first;
+    return digest.toString();
+  }
+
+  /// 写盘上库站表索引：与库文件当下的内容指纹绑死。只在
+  /// load() 全量读成功后调（见 load 内注）。先写临时文件再改
+  /// 名就位，进程中途被杀也不会留下半份索引把下次复用判死。
+  /// 失败只影响下次启动速度，不影响本次装载。
+  Future<void> _writeDbIndexCache(
+    Directory dir,
+    File dbFile,
+    List<SiteLibraryStation> stations,
+    String? version,
+  ) async {
+    try {
+      final sha = await _streamedSha256(dbFile);
+      // 写盘期间若已有更新一程 load 换掉了站表，本程索引作废
+      // 不写：不许拿旧站表配新指纹落盘（换库只经导入单飞链，
+      // 导入收尾的强制 load 会自己写一份对平的索引）。
+      if (!identical(stations, _stations)) return;
+      final payload = <String, Object?>{
+        'format': _dbIndexFormat,
+        'db_sha256': sha,
+        'version': version ?? '',
+        'stations': [
+          for (final station in stations) _stationToCache(station),
+        ],
+      };
+      final target = File('${dir.path}/$_dbIndexFileName');
+      final temp = File('${target.path}.tmp');
+      await temp.writeAsString(jsonEncode(payload), flush: true);
+      await temp.rename(target.path);
+    } catch (error) {
+      AppLog.w('site-library', '站表索引（DB 指纹）写失败（不影响本次装载）', error: error);
+    }
+  }
+
+  /// 冷启复用盘上库站表索引：索引在、库文件内容指纹与索引
+  /// 落盘时一致、且每站的代码/ext 文件都真在盘上，才认这份
+  /// 索引，状态按 load() 全量读成功同口径赋值（imported/站
+  /// 表/版本/文件戳齐全），免开库。任一不满足返回 false 走
+  /// 全量读（索引坏/库被换/代码被清都自愈）。
+  Future<bool> _tryRestoreDbIndex(
+    Directory dir,
+    File dbFile,
+    FileStat stat,
+  ) async {
+    try {
+      final file = File('${dir.path}/$_dbIndexFileName');
+      if (!await file.exists()) return false;
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return false;
+      if (raw['format'] != _dbIndexFormat) return false;
+      final expectedSha = '${raw['db_sha256'] ?? ''}';
+      if (expectedSha.isEmpty) return false;
+      if (await _streamedSha256(dbFile) != expectedSha) return false;
+      final list = raw['stations'];
+      if (list is! List) return false;
+      final stations = <SiteLibraryStation>[];
+      for (final entry in list) {
+        if (entry is! Map) return false;
+        final station = _stationFromCache(entry);
+        final codePath = station.codeFilePath;
+        if (codePath != null && !await File(codePath).exists()) {
+          return false;
+        }
+        final extPath = station.extFilePath;
+        if (extPath != null && !await File(extPath).exists()) {
+          return false;
+        }
+        stations.add(station);
+      }
+      if (stations.isEmpty) return false;
+      _stations = stations;
+      _imported = true;
+      _directBundledMode = false;
+      _libraryVersion = '${raw['version'] ?? ''}';
+      _libraryFileSizeBytes = stat.size;
+      _loadFailedWithLibraryOnDisk = false;
+      _loadRejectionReason = null;
+      _stamp = '${stat.modified.millisecondsSinceEpoch}:${stat.size}';
+      await _assembleLiveSources();
+      AppLog.i('site-library', '站表索引（DB 指纹）装载完成（${stations.length} 站）');
+      return true;
+    } catch (error) {
+      AppLog.w('site-library', '站表索引（DB 指纹）读失败，回落全量读库', error: error);
+      return false;
     }
   }
 
@@ -2108,6 +2225,7 @@ class SiteLibraryService {
       'site_library.db',
       'site_library.db.bak',
       'site_library.db.importing',
+      _dbIndexFileName,
     ]) {
       try {
         final file = File('${dir.path}/$name');
