@@ -356,6 +356,23 @@ class ActressMytvBind {
     );
   }
 
+  /// 当前是否运行在 iOS（平台注入缝的公开读口，供统一权限
+  /// 提醒等界面决策使用）。
+  bool get isIOSPlatform => _isIOS();
+
+  /// “所有文件访问权限”是否已经授予。统一权限提醒每次展示
+  /// 前都先走这里，已授予就不再打扰；iOS 无此概念恒回 false，
+  /// 调用方须先用 [isIOSPlatform] 排除 iOS，不能把 false 当成
+  /// 未授予去弹窗。通道异常按未查到处理、回 false。
+  Future<bool> hasAllFilesAccess() async {
+    if (_isIOS()) return false;
+    try {
+      return await _hasAllFilesAccess();
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 打开系统“所有文件访问权限”设置页（走 fqapp/public_folder
   /// 真通道）。回 true = 设置页打开了；false = 打不开（容器无
   /// 承接方等），界面据此给手动路径文案，不许静默无反应。

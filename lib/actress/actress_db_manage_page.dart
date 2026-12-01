@@ -21,6 +21,7 @@ import 'mounted_library.dart';
 import 'mounted_library_page.dart';
 import 'actress_mytv_bind.dart';
 import 'actress_neon.dart';
+import 'all_files_access_prompt.dart';
 import 'actress_storage_access.dart';
 import 'unified_import_page.dart';
 
@@ -137,6 +138,10 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
   String? _localUnifiedError;
   var _externalImporting = false;
 
+  /// 外置导入按钮已经按 externalLibrary 场景弹过权限提醒时，
+  /// 紧随其后的状态刷新不要再按 mytvBind 场景补弹第二张。
+  var _suppressNextBindPermissionPrompt = false;
+
   /// 挂载库登记（整搬批切片 4 graft）：与女优库严格分开
   /// （裁决：挂载独立）——只取分类/标题/封面/播放链接四样，
   /// 不进演员库名单/分类/搜索。
@@ -186,11 +191,24 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
 
   void _onJobState() {
     if (!mounted) return;
+    final wasRunning = _lastJobPhase == ImportJobPhase.running;
     setState(() {});
     // 任务刚成功收尾：刷新本页库状态（作品数/激活态）。
-    if (_job.phase == ImportJobPhase.succeeded &&
-        _lastJobPhase == ImportJobPhase.running) {
+    if (_job.phase == ImportJobPhase.succeeded && wasRunning) {
       _refresh();
+    }
+    // 统一导入明确以读文件权限被拒收尾时，错误红字之外再主动
+    // 提醒一次；普通损坏/空间不足等失败不弹，避免乱打扰。
+    if (_job.phase == ImportJobPhase.failed &&
+        wasRunning &&
+        (isAllFilesAccessDeniedText(_job.error) ||
+            isAllFilesAccessDeniedText(_job.detailError))) {
+      unawaited(
+        AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.databaseImport,
+        ),
+      );
     }
     _lastJobPhase = _job.phase;
   }
@@ -209,6 +227,21 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
       _status = status;
       _loading = false;
     });
+    if (status.externalNeedsPermission) {
+      if (_suppressNextBindPermissionPrompt) {
+        _suppressNextBindPermissionPrompt = false;
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            AllFilesAccessPromptCoordinator.instance.maybeShow(
+              context,
+              scene: AllFilesAccessPromptScene.mytvBind,
+            ),
+          );
+        });
+      }
+    }
     for (final slot in ActressDbSlot.values) {
       final count = await _source.countWorks(status.infoOf(slot));
       if (!mounted) return;
@@ -459,6 +492,16 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
         }
       });
       if (outcome.needsReload) await _notifyLibraryChanged();
+      if (!outcome.ok &&
+          (_status?.externalNeedsPermission == true ||
+              ActressMytvBind.instance.current?.needsPermission == true)) {
+        _suppressNextBindPermissionPrompt = true;
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.externalLibrary,
+        );
+        if (!mounted) return;
+      }
       await _refresh();
     } catch (e) {
       if (!mounted) return;
@@ -466,6 +509,12 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
         _externalImporting = false;
         _localError = '导入失败：${importFailureZh(e)}';
       });
+      if (isAllFilesAccessDeniedError(e)) {
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.externalLibrary,
+        );
+      }
     }
   }
 
@@ -511,8 +560,33 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
   /// 提示）。原先散在三个区的六个导入按钮已全撤。
   Future<void> _startUnifiedImport() async {
     if (_anyImporting) return;
-    final files = await _importService.listMytvDbImportFiles();
+    final List<({String name, String path, int sizeBytes})> files;
+    try {
+      files = await _importService.listMytvDbImportFiles();
+    } catch (e) {
+      if (!mounted) return;
+      if (isAllFilesAccessDeniedError(e)) {
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.mytvBind,
+        );
+        return;
+      }
+      setState(() {
+        _localUnifiedError = '导入失败：${importFailureZh(e)}';
+      });
+      return;
+    }
     if (!mounted) return;
+    // 目录能打开但列表为空、且绑定已明确说是权限问题时，不再
+    // 只把用户送进空列表猜原因：先主动提醒，授权后重新点导入。
+    if (files.isEmpty && _status?.externalNeedsPermission == true) {
+      await AllFilesAccessPromptCoordinator.instance.maybeShow(
+        context,
+        scene: AllFilesAccessPromptScene.mytvBind,
+      );
+      return;
+    }
     final result = await Navigator.of(context).push<Object?>(
       MaterialPageRoute<Object?>(
         builder: (_) => UnifiedImportListPage(files: files),

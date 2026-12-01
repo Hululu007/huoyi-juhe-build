@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 import '../actress/actress_db_import.dart';
 import '../actress/actress_db_source.dart';
+import '../actress/actress_mytv_bind.dart';
+import '../actress/all_files_access_prompt.dart';
 import '../actress/import_job_service.dart';
 import '../actress/unified_import_page.dart';
 import '../services/file_text_picker.dart';
@@ -157,10 +159,22 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
   /// 照常跑。
   void _onJobState() {
     if (!mounted) return;
-    final phase = _jobService.state.value.phase;
-    if (phase == ImportJobPhase.succeeded &&
-        _lastJobPhase == ImportJobPhase.running) {
+    final state = _jobService.state.value;
+    final phase = state.phase;
+    final wasRunning = _lastJobPhase == ImportJobPhase.running;
+    if (phase == ImportJobPhase.succeeded && wasRunning) {
       unawaited(_afterImportSucceeded());
+    }
+    if (phase == ImportJobPhase.failed &&
+        wasRunning &&
+        (isAllFilesAccessDeniedText(state.error) ||
+            isAllFilesAccessDeniedText(state.detailError))) {
+      unawaited(
+        AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.databaseImport,
+        ),
+      );
     }
     _lastJobPhase = phase;
     setState(() {});
@@ -197,8 +211,35 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
   /// 长列表里根本翻不到，等于没有入口。
   Future<void> _startUnifiedImport() async {
     if (_jobService.state.value.running) return;
-    final files = await _dbImportService.listMytvDbImportFiles();
+    final List<({String name, String path, int sizeBytes})> files;
+    try {
+      files = await _dbImportService.listMytvDbImportFiles();
+    } catch (e) {
+      if (!mounted) return;
+      if (isAllFilesAccessDeniedError(e)) {
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.mytvBind,
+        );
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导入失败：${importFailureZh(e)}')),
+      );
+      return;
+    }
     if (!mounted) return;
+    if (files.isEmpty) {
+      final bind = await ActressMytvBind.instance.ensureBound();
+      if (!mounted) return;
+      if (bind.needsPermission) {
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.mytvBind,
+        );
+        return;
+      }
+    }
     final result = await Navigator.of(context).push<Object?>(
       MaterialPageRoute<Object?>(
         builder: (_) => UnifiedImportListPage(files: files),

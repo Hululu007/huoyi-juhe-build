@@ -17,6 +17,7 @@ import 'actress_json_fallback.dart';
 import 'actress_models.dart';
 import 'actress_mytv_bind.dart';
 import 'actress_storage_access.dart';
+import 'all_files_access_prompt.dart';
 import 'actress_working_db.dart';
 import 'actress_neon.dart';
 import 'actress_nvku_cache.dart';
@@ -471,6 +472,17 @@ class _ActressListPageState extends State<ActressListPage> {
     // 不再由绑定定，见 actress_working_db.dart）。
     final bind = await ActressMytvBind.instance.ensureBound();
     if (!mounted || generation != _generation) return;
+    if (bind.needsPermission) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || generation != _generation) return;
+        unawaited(
+          AllFilesAccessPromptCoordinator.instance.maybeShow(
+            context,
+            scene: AllFilesAccessPromptScene.mytvBind,
+          ),
+        );
+      });
+    }
     if (_ownsFallback) {
       _fallback.bindLocalDirs(
         jsonDir: bind.jsonDir,
@@ -681,6 +693,12 @@ class _ActressListPageState extends State<ActressListPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('没能读取所选文件：请确认文件就在本机、手机空间够用，再选一次')),
       );
+      if (isAllFilesAccessDeniedError(e)) {
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.databaseImport,
+        );
+      }
       return;
     } finally {
       await ActressMytvBind.instance.releaseTemporaryGrants();
@@ -706,13 +724,16 @@ class _ActressListPageState extends State<ActressListPage> {
       kind = await _taskController.detectDbFileKind(pickedPath);
     } catch (e) {
       if (!mounted) return;
+      final friendly = ActressDbTaskController.friendlySqlImportError('$e');
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            ActressDbTaskController.friendlySqlImportError('$e'),
-          ),
-        ),
+        SnackBar(content: Text(friendly)),
       );
+      if (isAllFilesAccessDeniedText(friendly)) {
+        await AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.databaseImport,
+        );
+      }
       return;
     }
     final dbPath = await actressWorkingDbPath();
@@ -803,6 +824,14 @@ class _ActressListPageState extends State<ActressListPage> {
         ),
       ),
     );
+    if (!notice.ok && isAllFilesAccessDeniedText(notice.error)) {
+      unawaited(
+        AllFilesAccessPromptCoordinator.instance.maybeShow(
+          context,
+          scene: AllFilesAccessPromptScene.databaseImport,
+        ),
+      );
+    }
   }
 
   /// 库内容被外部变更后（导入换库、表格更新、管理页删/恢复）
