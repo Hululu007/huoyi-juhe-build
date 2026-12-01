@@ -173,7 +173,12 @@ async fn unrecognized_payload_keeps_legacy_raw_response_compatibility() {
     for mode in ["mode=stream", ""] {
         let (status, body) = request_video(&server, mode).await;
         assert_eq!(status, 500, "{mode}: {body}");
-        assert_eq!(body["error"], "视频取流失败，请稍后重试", "{mode}: {body}");
+        // The grouped v5 shape is recognized and the target episode's entry
+        // answered, but it carries no playable model of its own (only the
+        // decoy `other` branch): that is a conclusive NotFound (缺源), which
+        // since the missing-source split reports its own message instead of
+        // the generic chain-failure one. The decoy URL must still not leak.
+        assert_eq!(body["error"], "本集暂无可播放的源", "{mode}: {body}");
         assert!(!body.to_string().contains("other.mp4"), "{mode}: {body}");
     }
 }
