@@ -54,6 +54,8 @@ enum SiteGridGroup {
   adultNovel,
   audio,
   adultAudio,
+  comic,
+  adultComic,
 }
 
 extension SiteGridGroupLabel on SiteGridGroup {
@@ -70,6 +72,8 @@ extension SiteGridGroupLabel on SiteGridGroup {
     SiteGridGroup.adultNovel => '成人小说',
     SiteGridGroup.audio => '听书',
     SiteGridGroup.adultAudio => '成人听书',
+    SiteGridGroup.comic => '漫画',
+    SiteGridGroup.adultComic => '成人漫画',
   };
 }
 

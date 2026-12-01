@@ -12,8 +12,8 @@ import 'home_feed_states.dart';
 import 'home_media_card.dart';
 import 'home_shelf.dart';
 
-/// 阅读区（小说 / 听书）单源目录网格：本区选了某个具体源时替掉
-/// 多源合并流，画该源自己的目录（与短剧 / 影视区选站后画
+/// 阅读区（小说 / 听书 / 漫画）单源目录网格：本区选了某个具体源
+/// 时替掉多源合并流，画该源自己的目录（与短剧 / 影视区选站后画
 /// DramaSiteGrid 同一个位置、同一套状态形态）。分类由首页的
 /// 阅读区分类条切换（categoryId 传入），翻页走底部「加载更多」。
 ///
@@ -21,8 +21,9 @@ import 'home_shelf.dart';
 /// 分类页同一路），其余源（导入书源、站点库阅读站）走登记表
 /// clientFor。卡片映射走 coreReadingRecommendItem（source 打
 /// `engine:<siteId>` 前缀），点卡走 openDramaSiteItem 站内详情
-/// 链路——小说进阅读详情、听书进听书详情，与合并流点卡去向一致，
-/// 保证「切换后消费端用新源」：目录、详情、章节都出自所选源。
+/// 链路——小说进阅读详情、听书进听书详情、漫画进漫画详情，与
+/// 合并流点卡去向一致，保证「切换后消费端用新源」：目录、详情、
+/// 章节都出自所选源。
 class ReadingSiteGrid extends StatefulWidget {
   const ReadingSiteGrid({
     super.key,

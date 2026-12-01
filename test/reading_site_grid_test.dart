@@ -7,11 +7,11 @@ import 'package:fqapp/services/drama_sites.dart';
 import 'package:fqapp/services/zone_source_gate.dart';
 import 'package:fqapp/widgets/home/reading_site_grid.dart';
 
-/// 阅读区单源目录网格测试（2026-12-02）：钉住「切换后消费端用
-/// 新源」——选了哪个源，目录就从哪个源的客户端按当前分类取，
-/// 翻页接着同源同分类往下取；换源 / 换分类（siteId / categoryId
-/// 变）重新从第一页取。不点卡（点卡走站内详情链路，归详情页
-/// 测试管），本文件只验取数与渲染。
+/// 阅读区单源目录网格测试（2026-12-02，漫画区同日续补）：钉住
+/// 「切换后消费端用新源」——选了哪个源，目录就从哪个源的客户端
+/// 按当前分类取，翻页接着同源同分类往下取；换源 / 换分类
+/// （siteId / categoryId 变）重新从第一页取。不点卡（点卡走站内
+/// 详情链路，归详情页测试管），本文件只验取数与渲染。
 class _FakeReadingClient implements DramaSiteContentClient {
   _FakeReadingClient(this.pages);
 
@@ -131,6 +131,36 @@ void main() {
     expect(client.catalogCalls.last, ('xuanhuan', 1));
     expect(find.text('玄幻里的书'), findsOneWidget);
     expect(find.text('全部里的书'), findsNothing);
+  });
+
+  testWidgets('漫画区单源态：按所选漫画源 + 当前分类取目录并渲染', (
+    tester,
+  ) async {
+    final client = _FakeReadingClient({
+      ('all', 1): ['一拳超人', '咒术回战'],
+      ('all', 2): ['第二页漫画'],
+    });
+    await tester.pumpWidget(
+      _host(
+        ReadingSiteGrid(
+          siteId: 'kuaikan',
+          zone: ReadingZone.comic,
+          categoryId: 'all',
+          gridWidth: 360,
+          client: client,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(client.catalogCalls, [('all', 1)]);
+    expect(find.text('一拳超人'), findsOneWidget);
+    expect(find.text('咒术回战'), findsOneWidget);
+
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    expect(client.catalogCalls, [('all', 1), ('all', 2)]);
+    expect(find.text('第二页漫画'), findsOneWidget);
   });
 
   testWidgets('目录为空时给空态，不冒充有内容', (tester) async {

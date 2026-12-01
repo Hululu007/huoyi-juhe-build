@@ -145,13 +145,15 @@ class _HomePageState extends ConsumerState<HomePage> {
   List<MergedNovelCategory>? _novelCategories;
   var _loadingNovelCategories = false;
 
-  /// 小说 / 听书两区的「当前源」（2026-12-02 补源切换）：null =
-  /// 多源合并默认态（合并分类、番茄流、成人轨道照旧）；非 null =
-  /// 单源态，本区 tab 改画该源自己的分类与目录（ReadingSiteGrid）。
-  /// 选择一区一把持久化（ReadingZone.preferenceKey），与影视 /
-  /// 短剧各记各的、互不干扰。
+  /// 小说 / 听书 / 漫画三区的「当前源」（2026-12-02 补源切换，漫画
+  /// 同日续补）：null = 多源合并默认态（合并分类、番茄流、成人
+  /// 轨道照旧）；非 null = 单源态，本区 tab 改画该源自己的分类
+  /// 与目录（ReadingSiteGrid）。选择一区一把持久化
+  /// （ReadingZone.preferenceKey），与影视 / 短剧各记各的、互不
+  /// 干扰。
   String? _novelSiteId;
   String? _audioSiteId;
+  String? _comicSiteId;
 
   /// 单源态下该源的真实分类与当前分类：随源变，换源时回到第一个
   /// 真实分类；取法与影视站同款（客户端分类优先，取不到回落
@@ -163,6 +165,9 @@ class _HomePageState extends ConsumerState<HomePage> {
   List<DramaSiteCategory>? _audioSiteCategories;
   String _audioSiteCategoriesSiteId = '';
   String _audioSiteCategoryId = 'all';
+  List<DramaSiteCategory>? _comicSiteCategories;
+  String _comicSiteCategoriesSiteId = '';
+  String _comicSiteCategoryId = 'all';
 
   Future<void> _refreshEngineCategories(String siteId) async {
     final custom = SourceRegistry.instance.customById(siteId);
@@ -244,18 +249,22 @@ class _HomePageState extends ConsumerState<HomePage> {
         dramaSiteById(id).name;
   }
 
-  String? _readingSiteIdOf(ReadingZone zone) =>
-      zone == ReadingZone.novel ? _novelSiteId : _audioSiteId;
+  String? _readingSiteIdOf(ReadingZone zone) => switch (zone) {
+    ReadingZone.novel => _novelSiteId,
+    ReadingZone.audio => _audioSiteId,
+    ReadingZone.comic => _comicSiteId,
+  };
 
-  String _readingSiteCategoryIdOf(ReadingZone zone) =>
-      zone == ReadingZone.novel
-      ? _novelSiteCategoryId
-      : _audioSiteCategoryId;
+  String _readingSiteCategoryIdOf(ReadingZone zone) => switch (zone) {
+    ReadingZone.novel => _novelSiteCategoryId,
+    ReadingZone.audio => _audioSiteCategoryId,
+    ReadingZone.comic => _comicSiteCategoryId,
+  };
 
-  /// 小说 / 听书两区当前源的启动装载：读持久化选择，存过的源若已
-  /// 不在当前可见站表里（被删 / 被关 / 境界锁住）就清掉、回多源
-  /// 合并默认态，不留野 id。登记表读不到也不让首页崩：失败就当
-  /// 没选过。
+  /// 小说 / 听书 / 漫画三区当前源的启动装载：读持久化选择，存过的
+  /// 源若已不在当前可见站表里（被删 / 被关 / 境界锁住）就清掉、
+  /// 回多源合并默认态，不留野 id。登记表读不到也不让首页崩：
+  /// 失败就当没选过。
   Future<void> _loadReadingZoneSelections() async {
     for (final zone in ReadingZone.values) {
       String? picked;
@@ -280,10 +289,13 @@ class _HomePageState extends ConsumerState<HomePage> {
       }
       if (!mounted) return;
       setState(() {
-        if (zone == ReadingZone.novel) {
-          _novelSiteId = picked;
-        } else {
-          _audioSiteId = picked;
+        switch (zone) {
+          case ReadingZone.novel:
+            _novelSiteId = picked;
+          case ReadingZone.audio:
+            _audioSiteId = picked;
+          case ReadingZone.comic:
+            _comicSiteId = picked;
         }
       });
       if (picked != null) _refreshReadingSiteCategories(zone, picked);
@@ -297,17 +309,24 @@ class _HomePageState extends ConsumerState<HomePage> {
     ReadingZone zone,
     String siteId,
   ) async {
-    final cachedSiteId = zone == ReadingZone.novel
-        ? _novelSiteCategoriesSiteId
-        : _audioSiteCategoriesSiteId;
-    final cachedCategories = zone == ReadingZone.novel
-        ? _novelSiteCategories
-        : _audioSiteCategories;
+    final cachedSiteId = switch (zone) {
+      ReadingZone.novel => _novelSiteCategoriesSiteId,
+      ReadingZone.audio => _audioSiteCategoriesSiteId,
+      ReadingZone.comic => _comicSiteCategoriesSiteId,
+    };
+    final cachedCategories = switch (zone) {
+      ReadingZone.novel => _novelSiteCategories,
+      ReadingZone.audio => _audioSiteCategories,
+      ReadingZone.comic => _comicSiteCategories,
+    };
     if (cachedSiteId == siteId && cachedCategories != null) return;
-    if (zone == ReadingZone.novel) {
-      _novelSiteCategoriesSiteId = siteId;
-    } else {
-      _audioSiteCategoriesSiteId = siteId;
+    switch (zone) {
+      case ReadingZone.novel:
+        _novelSiteCategoriesSiteId = siteId;
+      case ReadingZone.audio:
+        _audioSiteCategoriesSiteId = siteId;
+      case ReadingZone.comic:
+        _comicSiteCategoriesSiteId = siteId;
     }
     List<DramaSiteCategory>? categories;
     try {
@@ -325,21 +344,27 @@ class _HomePageState extends ConsumerState<HomePage> {
         .toList();
     final firstReal = usable.where((c) => c.id != 'all').firstOrNull;
     setState(() {
-      if (zone == ReadingZone.novel) {
-        _novelSiteCategories = usable.isEmpty ? null : usable;
-        _novelSiteCategoryId = usable.isEmpty
-            ? 'all'
-            : (firstReal ?? usable.first).id;
-      } else {
-        _audioSiteCategories = usable.isEmpty ? null : usable;
-        _audioSiteCategoryId = usable.isEmpty
-            ? 'all'
-            : (firstReal ?? usable.first).id;
+      switch (zone) {
+        case ReadingZone.novel:
+          _novelSiteCategories = usable.isEmpty ? null : usable;
+          _novelSiteCategoryId = usable.isEmpty
+              ? 'all'
+              : (firstReal ?? usable.first).id;
+        case ReadingZone.audio:
+          _audioSiteCategories = usable.isEmpty ? null : usable;
+          _audioSiteCategoryId = usable.isEmpty
+              ? 'all'
+              : (firstReal ?? usable.first).id;
+        case ReadingZone.comic:
+          _comicSiteCategories = usable.isEmpty ? null : usable;
+          _comicSiteCategoryId = usable.isEmpty
+              ? 'all'
+              : (firstReal ?? usable.first).id;
       }
     });
   }
 
-  /// 小说 / 听书区源切换：点头像弹与影视 / 短剧同一个切换弹窗，
+  /// 小说 / 听书 / 漫画区源切换：点头像弹与影视 / 短剧同一个切换弹窗，
   /// 只列本区源（站表走 readingZoneSiteEntries，区判据在
   /// zone_source_gate 单点，切换名单与本区站点列表同一份表）。
   /// 点一项即切换并持久化；选「多源合并（默认）」回合并态；
@@ -413,16 +438,22 @@ class _HomePageState extends ConsumerState<HomePage> {
     await saveReadingZoneSiteId(zone, siteId);
     if (!mounted) return;
     setState(() {
-      if (zone == ReadingZone.novel) {
-        _novelSiteId = siteId;
-        _novelSiteCategoryId = 'all';
-        _novelSiteCategories = null;
-        _novelSiteCategoriesSiteId = '';
-      } else {
-        _audioSiteId = siteId;
-        _audioSiteCategoryId = 'all';
-        _audioSiteCategories = null;
-        _audioSiteCategoriesSiteId = '';
+      switch (zone) {
+        case ReadingZone.novel:
+          _novelSiteId = siteId;
+          _novelSiteCategoryId = 'all';
+          _novelSiteCategories = null;
+          _novelSiteCategoriesSiteId = '';
+        case ReadingZone.audio:
+          _audioSiteId = siteId;
+          _audioSiteCategoryId = 'all';
+          _audioSiteCategories = null;
+          _audioSiteCategoriesSiteId = '';
+        case ReadingZone.comic:
+          _comicSiteId = siteId;
+          _comicSiteCategoryId = 'all';
+          _comicSiteCategories = null;
+          _comicSiteCategoriesSiteId = '';
       }
     });
     if (siteId != null) _refreshReadingSiteCategories(zone, siteId);
@@ -443,16 +474,22 @@ class _HomePageState extends ConsumerState<HomePage> {
     await saveReadingZoneSiteId(zone, null);
     if (!mounted) return;
     setState(() {
-      if (zone == ReadingZone.novel) {
-        _novelSiteId = null;
-        _novelSiteCategoryId = 'all';
-        _novelSiteCategories = null;
-        _novelSiteCategoriesSiteId = '';
-      } else {
-        _audioSiteId = null;
-        _audioSiteCategoryId = 'all';
-        _audioSiteCategories = null;
-        _audioSiteCategoriesSiteId = '';
+      switch (zone) {
+        case ReadingZone.novel:
+          _novelSiteId = null;
+          _novelSiteCategoryId = 'all';
+          _novelSiteCategories = null;
+          _novelSiteCategoriesSiteId = '';
+        case ReadingZone.audio:
+          _audioSiteId = null;
+          _audioSiteCategoryId = 'all';
+          _audioSiteCategories = null;
+          _audioSiteCategoriesSiteId = '';
+        case ReadingZone.comic:
+          _comicSiteId = null;
+          _comicSiteCategoryId = 'all';
+          _comicSiteCategories = null;
+          _comicSiteCategoriesSiteId = '';
       }
     });
   }
@@ -1009,12 +1046,17 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 homeCategories[state.tabIndex].label == '听书' &&
                                 _audioSiteId != null)
                               _readingSiteCategoryStrip(ReadingZone.audio),
+                            if (state.tabIndex >= 0 &&
+                                state.tabIndex < homeCategories.length &&
+                                homeCategories[state.tabIndex].label == '漫画' &&
+                                _comicSiteId != null)
+                              _readingSiteCategoryStrip(ReadingZone.comic),
                             // 第 20 轮改版：原来三 tab 顶部那张「成人小说 / 漫画 /
                             // 听书」大卡片已删，改成排行榜式卡片轨道（封面 +
                             // TOP 角标 + 标题 + 热度行，点卡直达、右端「更多」
                             // 进聚合页）。聚合页本身保留。成人轨道是多源
-                            // 合并态的内容，小说 / 听书切到单源态时不出现
-                            // （单源态只画该源自己的目录）。
+                            // 合并态的内容，小说 / 听书 / 漫画切到单源态时
+                            // 不出现（单源态只画该源自己的目录）。
                             if (state.tabIndex >= 0 &&
                                 state.tabIndex < homeCategories.length &&
                                 homeCategories[state.tabIndex].label == '小说' &&
@@ -1022,7 +1064,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                               const AdultCardRailSliver(),
                             if (state.tabIndex >= 0 &&
                                 state.tabIndex < homeCategories.length &&
-                                homeCategories[state.tabIndex].label == '漫画')
+                                homeCategories[state.tabIndex].label == '漫画' &&
+                                _comicSiteId == null)
                               const AdultCardRailSliver(
                                 type: ContentType.comic,
                               ),
@@ -1066,13 +1109,13 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   /// 品牌行。横滑切分类时它不跟着走：它属于「页面」，不属于「内容」。
   /// 短剧分类下品牌行副标题是短剧站点名，影视分类下是影视站点名
-  /// （走影视区站表，点头像切影视站）；小说 / 听书分类下是本区
-  /// 当前源名（单源态显示源名、合并态显示分类名，点头像切本区
-  /// 源）。头像点按按源分区定版分流（决策在
+  /// （走影视区站表，点头像切影视站）；小说 / 听书 / 漫画分类下是
+  /// 本区当前源名（单源态显示源名、合并态显示分类名，点头像切
+  /// 本区源）。头像点按按源分区定版分流（决策在
   /// services/zone_source_gate.dart）：影视切影视站、短剧/推荐/
-  /// 漫剧切短剧站、小说切小说源、听书切听书源，漫画/网盘头像
-  /// 不可点、不弹列表（旧实现除影视外一律弹短剧站表，在小说/
-  /// 听书分类下点头像弹出短剧源，是混列根源，已摘除）。
+  /// 漫剧切短剧站、小说切小说源、听书切听书源、漫画切漫画源，
+  /// 网盘头像不可点、不弹列表（旧实现除影视外一律弹短剧站表，
+  /// 在小说/听书分类下点头像弹出短剧源，是混列根源，已摘除）。
   SliverToBoxAdapter _heroSliver(int tabIndex) {
     final label = tabIndex >= 0 && tabIndex < homeCategories.length
         ? homeCategories[tabIndex].label
@@ -1092,6 +1135,8 @@ class _HomePageState extends ConsumerState<HomePage> {
               ? (_readingSiteNameOf(ReadingZone.novel) ?? label)
               : label == '听书'
               ? (_readingSiteNameOf(ReadingZone.audio) ?? label)
+              : label == '漫画'
+              ? (_readingSiteNameOf(ReadingZone.comic) ?? label)
               : label,
           onSiteTap: switch (homeAvatarSiteActionForTabLabel(label)) {
             HomeAvatarSiteAction.film => _openFilmSiteList,
@@ -1100,6 +1145,8 @@ class _HomePageState extends ConsumerState<HomePage> {
               () => _openReadingSiteList(ReadingZone.novel),
             HomeAvatarSiteAction.audio =>
               () => _openReadingSiteList(ReadingZone.audio),
+            HomeAvatarSiteAction.comic =>
+              () => _openReadingSiteList(ReadingZone.comic),
             HomeAvatarSiteAction.none => null,
           },
         ),
@@ -1381,21 +1428,25 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
-  /// 单源态的分类条：小说 / 听书分类切到单源态时出现，画当前源
-  /// 自己的分类（与影视站分类条同款式、同交互：点一项原地过滤，
-  /// 不跳页）；取不到分类时先占 36 高防版式跳动。
+  /// 单源态的分类条：小说 / 听书 / 漫画分类切到单源态时出现，画
+  /// 当前源自己的分类（与影视站分类条同款式、同交互：点一项原地
+  /// 过滤，不跳页）；取不到分类时先占 36 高防版式跳动。
   Widget _readingSiteCategoryStrip(ReadingZone zone) {
     final siteId = _readingSiteIdOf(zone);
     if (siteId == null) return const SliverToBoxAdapter();
-    final categoriesSiteId = zone == ReadingZone.novel
-        ? _novelSiteCategoriesSiteId
-        : _audioSiteCategoriesSiteId;
+    final categoriesSiteId = switch (zone) {
+      ReadingZone.novel => _novelSiteCategoriesSiteId,
+      ReadingZone.audio => _audioSiteCategoriesSiteId,
+      ReadingZone.comic => _comicSiteCategoriesSiteId,
+    };
     if (categoriesSiteId != siteId) {
       _refreshReadingSiteCategories(zone, siteId);
     }
-    final categories = zone == ReadingZone.novel
-        ? _novelSiteCategories
-        : _audioSiteCategories;
+    final categories = switch (zone) {
+      ReadingZone.novel => _novelSiteCategories,
+      ReadingZone.audio => _audioSiteCategories,
+      ReadingZone.comic => _comicSiteCategories,
+    };
     if (categories == null) {
       return const SliverToBoxAdapter(child: SizedBox(height: 36));
     }
@@ -1413,10 +1464,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                 padding: const EdgeInsets.only(right: 8),
                 child: GestureDetector(
                   onTap: () => setState(() {
-                    if (zone == ReadingZone.novel) {
-                      _novelSiteCategoryId = category.id;
-                    } else {
-                      _audioSiteCategoryId = category.id;
+                    switch (zone) {
+                      case ReadingZone.novel:
+                        _novelSiteCategoryId = category.id;
+                      case ReadingZone.audio:
+                        _audioSiteCategoryId = category.id;
+                      case ReadingZone.comic:
+                        _comicSiteCategoryId = category.id;
                     }
                   }),
                   child: Container(
@@ -1519,9 +1573,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         ),
       ];
     }
-    // 小说 / 听书单源态：本区选了具体源时不画书城流，改画该源
-    // 自己的目录网格（分类条在上方按源切换），与影视页画当前影视
-    // 站目录同一路；合并态（没选源）照旧走下面的书城流。
+    // 小说 / 听书 / 漫画单源态：本区选了具体源时不画书城流，改画
+    // 该源自己的目录网格（分类条在上方按源切换），与影视页画当前
+    // 影视站目录同一路；合并态（没选源）照旧走下面的书城流。
     if (state.tabIndex >= 0 &&
         state.tabIndex < homeCategories.length &&
         homeCategories[state.tabIndex].label == '小说' &&
@@ -1547,6 +1601,21 @@ class _HomePageState extends ConsumerState<HomePage> {
           siteId: _audioSiteId!,
           zone: ReadingZone.audio,
           categoryId: _audioSiteCategoryId,
+          gridWidth: gridWidth,
+        ),
+        _bottomSpacer(context),
+      ];
+    }
+    if (state.tabIndex >= 0 &&
+        state.tabIndex < homeCategories.length &&
+        homeCategories[state.tabIndex].label == '漫画' &&
+        _comicSiteId != null) {
+      return [
+        ReadingSiteGrid(
+          key: ValueKey('comic-site-$_comicSiteId-$_comicSiteCategoryId'),
+          siteId: _comicSiteId!,
+          zone: ReadingZone.comic,
+          categoryId: _comicSiteCategoryId,
           gridWidth: gridWidth,
         ),
         _bottomSpacer(context),

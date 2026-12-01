@@ -7,11 +7,13 @@ import 'package:fqapp/services/zone_source_gate.dart';
 /// 源分区定版（2026-12-01）的决策级测试：
 /// - 切换列表只在「有得切」时弹：可切换源数 0 / 只有当前一个 → 不弹；
 /// - 首页头像按当前分类分流：影视切影视站、短剧/推荐/漫剧切短剧站，
-///   漫画/网盘不弹（旧实现在小说/听书分类下点头像误弹短剧站表，
+///   网盘不弹（旧实现在小说/听书分类下点头像误弹短剧站表，
 ///   是混列根源，本测试钉住不再回退）。
 /// 2026-12-02 补：小说 / 听书两区有了自己的切换面（用户重申「各
 /// 区域的源都可以切换」），头像分流改钉小说→小说源、听书→听书源；
-/// 阅读区判据（归区、成人分档可见性）在本文件一并钉住。
+/// 同日续补漫画区（用户点名「漫画没有站点列表弹窗切换」），分流
+/// 改钉漫画→漫画源；阅读区判据（归区、成人分档可见性）在本文件
+/// 一并钉住。
 void main() {
   group('shouldOpenZoneSourcePicker', () {
     test('源数为 0 不弹', () {
@@ -69,11 +71,14 @@ void main() {
       );
     });
 
-    test('漫画/网盘不弹', () {
+    test('漫画切漫画源（各区切各区的源）', () {
       expect(
         homeAvatarSiteActionForTabLabel('漫画'),
-        HomeAvatarSiteAction.none,
+        HomeAvatarSiteAction.comic,
       );
+    });
+
+    test('网盘不弹', () {
       expect(
         homeAvatarSiteActionForTabLabel('网盘'),
         HomeAvatarSiteAction.none,
@@ -133,6 +138,26 @@ void main() {
         );
       }
     });
+
+    test('漫画区只收 comic（music 不串入漫画）', () {
+      expect(
+        readingZoneAcceptsContentType(ReadingZone.comic, ContentType.comic),
+        isTrue,
+      );
+      for (final type in [
+        ContentType.novel,
+        ContentType.audio,
+        ContentType.music,
+        ContentType.video,
+        ContentType.mixed,
+      ]) {
+        expect(
+          readingZoneAcceptsContentType(ReadingZone.comic, type),
+          isFalse,
+          reason: '$type 不该进漫画区',
+        );
+      }
+    });
   });
 
   group('readingZoneAcceptsEntry', () {
@@ -176,6 +201,20 @@ void main() {
         ),
         isTrue,
       );
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.comic,
+          entry(id: 'e', kind: SourceKind.legadoImport, type: 'comic'),
+        ),
+        isTrue,
+      );
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.comic,
+          entry(id: 'f', kind: SourceKind.pyImport, type: 'comic'),
+        ),
+        isTrue,
+      );
     });
 
     test('跨区类型不串入', () {
@@ -204,6 +243,42 @@ void main() {
         readingZoneAcceptsEntry(
           ReadingZone.audio,
           entry(id: 'd', type: 'video'),
+        ),
+        isFalse,
+      );
+      // 漫画条目不串入小说 / 听书，小说 / 听书条目不串入漫画。
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.novel,
+          entry(id: 'e', type: 'comic'),
+        ),
+        isFalse,
+      );
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.audio,
+          entry(id: 'f', type: 'comic'),
+        ),
+        isFalse,
+      );
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.comic,
+          entry(id: 'g', type: 'novel'),
+        ),
+        isFalse,
+      );
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.comic,
+          entry(id: 'h', type: 'audio'),
+        ),
+        isFalse,
+      );
+      expect(
+        readingZoneAcceptsEntry(
+          ReadingZone.comic,
+          entry(id: 'i', type: 'music'),
         ),
         isFalse,
       );
@@ -280,10 +355,17 @@ void main() {
       expect(coreReadingSiteInZone('ximalaya', ReadingZone.audio), isTrue);
       expect(coreReadingSiteInZone('aabook', ReadingZone.audio), isFalse);
       expect(coreReadingSiteInZone('ximalaya', ReadingZone.novel), isFalse);
-      // 漫画站不进小说 / 听书任何一区。
+      // 漫画站不进小说 / 听书任何一区，只进漫画区。
       expect(coreReadingSiteInZone('kuaikan', ReadingZone.novel), isFalse);
       expect(coreReadingSiteInZone('kuaikan', ReadingZone.audio), isFalse);
+      expect(coreReadingSiteInZone('kuaikan', ReadingZone.comic), isTrue);
+      expect(coreReadingSiteInZone('55comics', ReadingZone.comic), isTrue);
+      expect(coreReadingSiteInZone('modu18', ReadingZone.comic), isTrue);
+      // 小说 / 听书站不进漫画区。
+      expect(coreReadingSiteInZone('aabook', ReadingZone.comic), isFalse);
+      expect(coreReadingSiteInZone('ximalaya', ReadingZone.comic), isFalse);
       expect(coreReadingSiteInZone('no-such-site', ReadingZone.novel), isFalse);
+      expect(coreReadingSiteInZone('no-such-site', ReadingZone.comic), isFalse);
     });
   });
 
@@ -303,6 +385,25 @@ void main() {
       expect(coreReadingSiteVisibleInZone('aabook', 0), isTrue);
       expect(coreReadingSiteVisibleInZone('ximalaya', 0), isTrue);
       expect(coreReadingSiteVisibleInZone('tingyou', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('kuaikan', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('dongmanla', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('tencent', 0), isTrue);
+    });
+
+    test('漫画成人站按同一把锁分档（登记下标定档）', () {
+      cultivationAdultTierGateDisabledForTesting = false;
+      // 55comics 下标 14、csmanhua 15、ho5ho 17 → 第 2 档
+      // （门槛 3000）：0 不可见、3000 可见。
+      expect(coreReadingSiteVisibleInZone('55comics', 0), isFalse);
+      expect(coreReadingSiteVisibleInZone('55comics', 3000), isTrue);
+      expect(coreReadingSiteVisibleInZone('csmanhua', 0), isFalse);
+      expect(coreReadingSiteVisibleInZone('csmanhua', 3000), isTrue);
+      expect(coreReadingSiteVisibleInZone('ho5ho', 0), isFalse);
+      expect(coreReadingSiteVisibleInZone('ho5ho', 3000), isTrue);
+      // modu18 下标 22 → 第 3 档（门槛 8000）：3000 不可见、
+      // 8000 可见。
+      expect(coreReadingSiteVisibleInZone('modu18', 3000), isFalse);
+      expect(coreReadingSiteVisibleInZone('modu18', 8000), isTrue);
     });
 
     test('锁生效时成人站按登记下标分档：低档先开、高档后开', () {
@@ -339,6 +440,8 @@ void main() {
       expect(coreReadingSiteVisibleInZone('yinse', 0), isTrue);
       expect(coreReadingSiteVisibleInZone('hsvoice31', 0), isTrue);
       expect(coreReadingSiteVisibleInZone('hysxs', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('55comics', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('modu18', 0), isTrue);
     });
   });
 }
