@@ -461,9 +461,15 @@ mod tests {
             "https://x.com/a_180x254.jpg"
         );
         assert_eq!(cover_180x254(""), "");
-        // 无 '.' 或 '.' 在首位时原样。
-        assert_eq!(cover_180x254("https://x.com/cover"), "https://x.com/cover");
+        // '.' 在首位时原样。
         assert_eq!(cover_180x254(".jpg"), ".jpg");
+        // 无扩展名的地址：Dart 原版同样按最后一个 '.' 插（命中的
+        // 是域名里的点），移植逐字对译、不自加扩展名判据
+        // （2026-12-02 测试实证后按原版口径修正本断言）。
+        assert_eq!(
+            cover_180x254("https://x.com/cover"),
+            "https://x_180x254.com/cover"
+        );
     }
 
     #[test]

@@ -100,7 +100,10 @@ fn html_unescape(text: &str) -> String {
         out.push_str(&rest[..pos]);
         let tail = &rest[pos..];
         // 实体段最长不过十来个字符，`;` 离得太远就不认。
-        let semi = tail[..tail.len().min(12)].find(';');
+        // 只按 ';' 的字节位置判远近，不按字节切串——'&' 后紧跟
+        // 汉字时按字节切会落在字符中间 panic（2026-12-02 测试
+        // 实证后修）。
+        let semi = tail.find(';').filter(|&end| end <= 12);
         let decoded: Option<String> = match semi {
             Some(end) => {
                 let entity = &tail[1..end];
