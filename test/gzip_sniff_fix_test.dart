@@ -97,8 +97,12 @@ void main() {
       final fromGzip = await parseSiteLibrarySqlDump(
         Stream.value(gzip.encode(utf8.encode(sql))),
       );
+      // 合并口径（对方 d7a9d2e4 机制）：解析入口的 gzipped 由
+      // 调用方按魔数判定传入（生产链在 _loadBundledAssetBytes
+      // 里判），明文字节在此显式传 false。
       final fromPlain = await parseSiteLibrarySqlDump(
         Stream.value(utf8.encode(sql)),
+        gzipped: false,
       );
       for (final dump in [fromGzip, fromPlain]) {
         expect(dump.meta['format'], 'site_library');
@@ -121,6 +125,7 @@ void main() {
           bytes.sublist(1, 100),
           bytes.sublist(100),
         ]),
+        gzipped: false,
       );
       expect(dump.stationRows, hasLength(2));
     });
