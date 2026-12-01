@@ -238,6 +238,11 @@ class ActressMytvBind {
   MytvBindResult? _cached;
   Future<MytvBindResult>? _pending;
 
+  /// 重新授权后的一次性标记：下一次镜像同步强制重拷主库。
+  /// 元数据不可见的机型（提供方不给大小/时间戳）换了同名文件
+  /// 时戳记比不出变化，这是那条路的换文件兜底（导入加固批）。
+  bool _forceMirrorRecopyOnce = false;
+
   /// 上次解析结果（首次解析前为空）。
   MytvBindResult? get current => _cached;
 
@@ -374,6 +379,10 @@ class ActressMytvBind {
     final uri = picked?['uri']?.toString() ?? '';
     if (uri.isEmpty) return false;
     await ActressDbGrantStore.saveTree(uri);
+    // 新授权落档即回收：持久授权只留存档里在用的（目录+单
+    // 文件各一份），旧目录的授权不攒着撞上限（导入加固批）。
+    _forceMirrorRecopyOnce = true;
+    await releaseTemporaryGrants();
     return true;
   }
 
@@ -388,7 +397,24 @@ class ActressMytvBind {
       uri,
       picked?['name']?.toString() ?? '',
     );
+    _forceMirrorRecopyOnce = true;
+    await releaseTemporaryGrants();
     return true;
+  }
+
+  /// 回收临时授权：把持久授权收敛到存档里在用的目录+单文件
+  /// 两份，其余全释放。选文件拷贝类流程（挂载、选其他文件、
+  /// 列表页导入）拷完调它，把刚拿的那份临时授权当场放掉。
+  /// iOS 无此概念，空操作。
+  Future<void> releaseTemporaryGrants() async {
+    if (_isIOS()) return;
+    final grant = await ActressDbGrantStore.load();
+    await _storageAccess.prunePersistedGrants(
+      keepUris: {
+        if (grant.treeUri != null) grant.treeUri!,
+        if (grant.fileUri != null) grant.fileUri!,
+      },
+    );
   }
 
   static Future<Directory> _defaultDocumentsDir() async {
@@ -636,10 +662,18 @@ class ActressMytvBind {
       String? displayName;
       if (grant.treeUri != null &&
           await _storageAccess.hasGrant(grant.treeUri!)) {
-        result = await mirror.sync(documentsDir: docs, treeUri: grant.treeUri);
+        final forceRecopy = _forceMirrorRecopyOnce;
+        _forceMirrorRecopyOnce = false;
+        result = await mirror.sync(
+          documentsDir: docs,
+          treeUri: grant.treeUri,
+          forceRecopyMain: forceRecopy,
+        );
       } else if (grant.fileUri != null &&
           await _storageAccess.hasGrant(grant.fileUri!)) {
         final name = grant.fileName ?? 'picked.db';
+        final forceRecopy = _forceMirrorRecopyOnce;
+        _forceMirrorRecopyOnce = false;
         result = await mirror.sync(
           documentsDir: docs,
           fileDoc: ActressDbDocument(
@@ -649,6 +683,7 @@ class ActressMytvBind {
             size: -1,
             lastModifiedMs: 0,
           ),
+          forceRecopyMain: forceRecopy,
         );
         displayName = name;
       } else if (grant.treeUri != null || grant.fileUri != null) {

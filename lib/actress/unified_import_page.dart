@@ -9,9 +9,10 @@ import 'actress_neon.dart';
 /// 选、也不用分清这是哪个库。
 ///
 /// 页尾一行次要入口「选择其他文件」：文件不在 MYTV/db 里时
-/// 从这里走系统选择器（只适合小文件，选择器会把文件整份读
-/// 进内存，大文件请放进 MYTV/db）。点它时本页以
-/// [pickOtherFile] 作为结果返回，调用方据此走选择器流程。
+/// 从这里走系统选择器。导入加固批（2026-12-01）后选择器走
+/// SAF 原生流式拷贝，大文件也不整份进内存（旧 file_selector
+/// 口径「只适合小文件」作废）。点它时本页以 [pickOtherFile]
+/// 作为结果返回，调用方据此走 SAF 流程。
 class UnifiedImportListPage extends StatelessWidget {
   const UnifiedImportListPage({super.key, required this.files});
 
@@ -24,6 +25,9 @@ class UnifiedImportListPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 懒构建（导入加固批）：行 = 头文案 + 文件行（或空态行）
+    // + 页尾入口，文件再多也不一口气全建。
+    final itemCount = files.isEmpty ? 3 : files.length + 2;
     return Scaffold(
       backgroundColor: Neon.bg,
       appBar: AppBar(
@@ -32,98 +36,115 @@ class UnifiedImportListPage extends StatelessWidget {
         title: const Text('导入数据库', style: TextStyle(fontSize: 17)),
       ),
       body: SafeArea(
-        child: ListView(
+        child: ListView.builder(
           key: const ValueKey('unified-import-list'),
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            const Text(
-              '下面是 MYTV/db 里的文件，点哪份就导哪份。'
-              '不用分清是哪个库——软件会按文件内容自动认出是'
-              '站点库、女优库、磁力库还是三库合并文件，'
-              '认不出的会当场告诉你、不会乱导。',
-              style: TextStyle(color: Neon.textDim, fontSize: 12.5),
-            ),
-            const SizedBox(height: 12),
-            if (files.isEmpty)
-              const Padding(
+          itemCount: itemCount,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  '下面是 MYTV/db 里的文件，点哪份就导哪份。'
+                  '不用分清是哪个库——软件会按文件内容自动认出是'
+                  '站点库、女优库、磁力库还是三库合并文件，'
+                  '认不出的会当场告诉你、不会乱导。',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12.5),
+                ),
+              );
+            }
+            if (index == itemCount - 1) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Material(
+                  color: Neon.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(
+                      color: Neon.violet.withValues(alpha: .3),
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    key: const ValueKey('unified-import-pick-other'),
+                    leading: const Icon(
+                      Icons.file_upload_rounded,
+                      color: Neon.textDim,
+                      size: 20,
+                    ),
+                    title: const Text(
+                      '选择其他文件',
+                      style: TextStyle(color: Neon.text, fontSize: 13.5),
+                    ),
+                    subtitle: const Text(
+                      '文件不在 MYTV/db 里时从这里选（流式读取，大文件也可以）',
+                      style: TextStyle(
+                        color: Neon.textFaint,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                    onTap: () => Navigator.of(context).pop(pickOtherFile),
+                  ),
+                ),
+              );
+            }
+            if (files.isEmpty) {
+              return const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: Text(
                   'MYTV/db 里暂时没有可导入的文件（.db、.sql 或 .sql.gz）。'
-                  '先把文件放进 MYTV/db 再回来，或者用下面「选择其他文件」。',
+                  '先把文件放进 MYTV/db 再回来，或者用下面「选择其他文件」。'
+                  '文件明明在 MYTV/db 里却看不到时，多半是还没给读取权限：'
+                  '回数据库管理页给「全部文件访问权限」，或用外置库区的'
+                  '「授权文件夹读取」授权后，再回来这里。',
                   key: ValueKey('unified-import-empty'),
                   style: TextStyle(color: Neon.textDim, fontSize: 12.5),
                 ),
-              )
-            else
-              for (final file in files)
-                Padding(
-                  key: ValueKey('unified-import-file-${file.name}'),
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Material(
-                    color: Neon.surface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: Neon.violet.withValues(alpha: .45),
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: ListTile(
-                      leading: const Icon(
-                        Icons.storage_rounded,
-                        color: Neon.textDim,
-                        size: 20,
-                      ),
-                      title: Text(
-                        file.name,
-                        style: const TextStyle(
-                          color: Neon.text,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                      subtitle: Text(
-                        formatUnifiedImportSize(file.sizeBytes),
-                        style: const TextStyle(
-                          color: Neon.textFaint,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                      trailing: const Icon(
-                        Icons.chevron_right,
-                        color: Neon.textDim,
-                        size: 20,
-                      ),
-                      onTap: () => Navigator.of(context).pop(file),
-                    ),
+              );
+            }
+            final file = files[index - 1];
+            return Padding(
+              key: ValueKey('unified-import-file-${file.name}'),
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: Neon.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(
+                    color: Neon.violet.withValues(alpha: .45),
                   ),
                 ),
-            const SizedBox(height: 8),
-            Material(
-              color: Neon.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: Neon.violet.withValues(alpha: .3)),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.storage_rounded,
+                    color: Neon.textDim,
+                    size: 20,
+                  ),
+                  title: Text(
+                    file.name,
+                    style: const TextStyle(
+                      color: Neon.text,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  subtitle: Text(
+                    formatUnifiedImportSize(file.sizeBytes),
+                    style: const TextStyle(
+                      color: Neon.textFaint,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: Neon.textDim,
+                    size: 20,
+                  ),
+                  onTap: () => Navigator.of(context).pop(file),
+                ),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: ListTile(
-                key: const ValueKey('unified-import-pick-other'),
-                leading: const Icon(
-                  Icons.file_upload_rounded,
-                  color: Neon.textDim,
-                  size: 20,
-                ),
-                title: const Text(
-                  '选择其他文件',
-                  style: TextStyle(color: Neon.text, fontSize: 13.5),
-                ),
-                subtitle: const Text(
-                  '文件不在 MYTV/db 里时用；只适合小文件（大文件请放进 MYTV/db）',
-                  style: TextStyle(color: Neon.textFaint, fontSize: 11.5),
-                ),
-                onTap: () => Navigator.of(context).pop(pickOtherFile),
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );

@@ -31,9 +31,14 @@ import java.util.concurrent.Executors
  * - pickFile：ACTION_OPEN_DOCUMENT 选单个 .db 文件，同上。
  * - listDbFiles：递归列目录树下的 .db（深度/数量有上限）。
  * - copyDocument：后台线程流式拷贝，临时文件 + 改名落定，半截
- *   文件不算数；大库（约 850MB）不堵平台线程。
+ *   文件不算数；大库（约 850MB）不堵平台线程。同目标在途去重
+ *   （回 busy）、cancelCopy 可中途喊停（删半截文件回 cancelled）。
  * - hasGrant：查持久授权还在不在（用户在系统里撤销/换机恢复丢
  *   授权时 Dart 要能发现并重新引导）。
+ * - releasePersistedGrantsExcept：回收持久授权——安卓持久授权
+ *   有总量上限（老版本 128 起），只取不放迟早撞顶、新授权静
+ *   默拿不到；Dart 在每次新授权落档后调它，只保留在用的那几
+ *   份，其余逐份释放。
  *
  * 全部意图启动都 try/catch：鸿蒙卓易通容器里选择器/设置页可能
  * 没有承接方，失败回明确错误给 Dart 显示提示，绝不抛进通道。
@@ -54,6 +59,11 @@ class ActressStoragePlugin : FlutterPlugin, ActivityAware,
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingResult: MethodChannel.Result? = null
     private var pendingRequestCode: Int = 0
+
+    /// 拷贝在途登记：destPath → 取消标志。同目标已有拷贝在跑时
+    /// 新拷贝直接回 busy（防并发两轮同步同写一个 .part）；取消
+    /// 置位后拷贝循环逐块检查、删半截文件回 cancelled。
+    private val copyJobs = mutableMapOf<String, BooleanArray>()
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -119,6 +129,49 @@ class ActressStoragePlugin : FlutterPlugin, ActivityAware,
                     return
                 }
                 copyDocument(uri, destPath, result)
+            }
+            "cancelCopy" -> {
+                val destPath = call.argument<String>("destPath")
+                if (!destPath.isNullOrEmpty()) {
+                    synchronized(copyJobs) {
+                        copyJobs[destPath]?.set(0, true)
+                    }
+                }
+                result.success(null)
+            }
+            "releasePersistedGrantsExcept" -> {
+                val keep = call.argument<List<*>>("keepUris")
+                    ?.mapNotNull { it?.toString() }
+                    ?.toSet()
+                    ?: emptySet()
+                val ctx = context
+                if (ctx == null) {
+                    result.success(0)
+                    return
+                }
+                var released = 0
+                try {
+                    for (perm in ctx.contentResolver.persistedUriPermissions) {
+                        if (keep.contains(perm.uri.toString())) continue
+                        try {
+                            val flags = (if (perm.isReadPermission)
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                                (if (perm.isWritePermission)
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+                            ctx.contentResolver.releasePersistableUriPermission(
+                                perm.uri,
+                                flags,
+                            )
+                            released++
+                        } catch (e: Exception) {
+                            // 单份释放失败不整单失败：可能已被系统
+                            // 收回，继续释放其余的。
+                        }
+                    }
+                } catch (e: Exception) {
+                    // 列不出来就当没回收，Dart 侧不依赖这个结果。
+                }
+                result.success(released)
             }
             "hasGrant" -> {
                 val uri = call.argument<String>("uri")
@@ -364,6 +417,22 @@ class ActressStoragePlugin : FlutterPlugin, ActivityAware,
             result.error("no_context", "通道未附着到引擎", null)
             return
         }
+        // 在途去重：同目标已有拷贝在跑（多轮同步并发/超时后原生
+        // 还在拷又发起新的），直接回 busy，不让两个写入者同写
+        // 一个 .part。
+        val cancelFlag = BooleanArray(1)
+        val alreadyCopying = synchronized(copyJobs) {
+            if (copyJobs.containsKey(destPath)) {
+                true
+            } else {
+                copyJobs[destPath] = cancelFlag
+                false
+            }
+        }
+        if (alreadyCopying) {
+            result.error("busy", "这个文件正在拷贝中", null)
+            return
+        }
         ioExecutor.execute {
             val dest = File(destPath)
             val tmp = File("$destPath.part")
@@ -376,6 +445,9 @@ class ActressStoragePlugin : FlutterPlugin, ActivityAware,
                     FileOutputStream(tmp).use { out ->
                         val buffer = ByteArray(256 * 1024)
                         while (true) {
+                            if (cancelFlag[0]) {
+                                throw IOException("cancelled")
+                            }
                             val n = ins.read(buffer)
                             if (n < 0) break
                             out.write(buffer, 0, n)
@@ -395,8 +467,14 @@ class ActressStoragePlugin : FlutterPlugin, ActivityAware,
             } catch (e: Exception) {
                 tmp.delete()
                 mainHandler.post {
-                    result.error("copy_failed", "拷贝失败：${e.message}", null)
+                    if (e.message == "cancelled") {
+                        result.error("cancelled", "拷贝已取消", null)
+                    } else {
+                        result.error("copy_failed", "拷贝失败：${e.message}", null)
+                    }
                 }
+            } finally {
+                synchronized(copyJobs) { copyJobs.remove(destPath) }
             }
         }
     }

@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import '../services/gzip_sniff.dart';
 import '../services/import_failure_record.dart';
 import '../services/public_folder.dart';
+import '../services/stream_copy.dart';
 import 'actress_database.dart' show applyActressDbReadPragmas;
 import 'actress_db_kind.dart' show startsWithSqliteMagic;
 import 'actress_db_source.dart';
@@ -199,7 +200,7 @@ typedef ActressDbVersionChecker = Future<
 > Function(String dbPath);
 
 /// 双库导入服务：文件已落到本地路径后调 [importLocalFile]。
-/// 选文件（file_selector）与收件拷贝在管理页做，与 iOS tile 同款。
+/// 选文件（SAF 原生）与收件拷贝在管理页做，与 iOS tile 同款。
 class ActressDbImportService {
   ActressDbImportService({
     ActressDbSource? source,
@@ -393,6 +394,8 @@ class ActressDbImportService {
         importedPath: importedPath,
         closeDatabase: closeDatabase,
         sourceName: sourceName,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
       );
     }
     return _importDb(
@@ -400,6 +403,8 @@ class ActressDbImportService {
       importedPath: importedPath,
       closeDatabase: closeDatabase,
       sourceName: sourceName,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
     );
   }
 
@@ -414,22 +419,52 @@ class ActressDbImportService {
     required String importedPath,
     required Future<void> Function() closeDatabase,
     String? sourceName,
+    void Function(ActressSqlImportProgress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final stagingPath = '$importedPath.dbgunzip';
     final staging = File(stagingPath);
+    var cancelled = false;
     try {
       await staging.parent.create(recursive: true);
       if (staging.existsSync()) await staging.delete();
+      final totalBytes = await File(gzPath).length();
+      var readBytes = 0;
       final sink = staging.openWrite();
       try {
         // 解压按内容嗅探不按扩展名（gzip_sniff.dart）：被
         // 分路送进这条路的文件按内容定已是压缩库，嗅探再
-        // 兜一层，明文误入也不炸。
-        await sink.addStream(
-          maybeGunzipStream(File(gzPath).openRead()),
-        );
+        // 兜一层，明文误入也不炸。进度按压缩侧已读字节算
+        // （导入加固批）：原始流先计数再进解压，解压途中可
+        // 取消，不再整段无声跑完。
+        final counted = File(gzPath).openRead().map((chunk) {
+          if (isCancelled?.call() ?? false) {
+            cancelled = true;
+            throw const StreamCopyCancelled();
+          }
+          readBytes += chunk.length;
+          onProgress?.call(
+            ActressSqlImportProgress(
+              phase: '正在解压数据库',
+              statements: 0,
+              bytesRead: readBytes,
+              totalBytes: totalBytes,
+            ),
+          );
+          return chunk;
+        });
+        await sink.addStream(maybeGunzipStream(counted));
       } finally {
         await sink.close();
+      }
+      if (cancelled) {
+        try {
+          if (staging.existsSync()) await staging.delete();
+        } catch (_) {}
+        return const ActressDbImportOutcome(
+          ok: false,
+          error: '导入已取消',
+        );
       }
       if (!staging.existsSync() || staging.lengthSync() == 0) {
         return const ActressDbImportOutcome(
@@ -441,6 +476,12 @@ class ActressDbImportService {
       try {
         if (staging.existsSync()) await staging.delete();
       } catch (_) {}
+      if (cancelled || e is StreamCopyCancelled) {
+        return const ActressDbImportOutcome(
+          ok: false,
+          error: '导入已取消',
+        );
+      }
       return ActressDbImportOutcome(
         ok: false,
         error:
@@ -453,6 +494,8 @@ class ActressDbImportService {
         importedPath: importedPath,
         closeDatabase: closeDatabase,
         sourceName: sourceName,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
       );
     } finally {
       try {
@@ -595,6 +638,8 @@ class ActressDbImportService {
     required String importedPath,
     required Future<void> Function() closeDatabase,
     String? sourceName,
+    void Function(ActressSqlImportProgress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final validation = await _dbValidator(pickedPath);
     if (!validation.ok) {
@@ -610,13 +655,36 @@ class ActressDbImportService {
     try {
       await live.parent.create(recursive: true);
       if (staging.existsSync()) await staging.delete();
-      await File(pickedPath).copy(stagingPath);
+      // 落槽拷贝改流式（导入加固批）：File.copy 没有进度也
+      // 没有取消，GB 级库拷起来界面无声卡死、取消不掉。流
+      // 式拷贝逐块报进度查取消，半截目标自动删。
+      final totalBytes = await File(pickedPath).length();
+      await copyFileStreaming(
+        File(pickedPath),
+        staging,
+        onProgressBytes: (copied) {
+          onProgress?.call(
+            ActressSqlImportProgress(
+              phase: '正在复制数据库',
+              statements: 0,
+              bytesRead: copied,
+              totalBytes: totalBytes,
+            ),
+          );
+        },
+        isCancelled: isCancelled,
+      );
       if (!staging.existsSync() || staging.lengthSync() == 0) {
         return const ActressDbImportOutcome(
           ok: false,
           error: '复制数据库失败，请确认存储空间充足后重试',
         );
       }
+    } on StreamCopyCancelled {
+      try {
+        if (staging.existsSync()) await staging.delete();
+      } catch (_) {}
+      return const ActressDbImportOutcome(ok: false, error: '导入已取消');
     } catch (e) {
       try {
         if (staging.existsSync()) await staging.delete();

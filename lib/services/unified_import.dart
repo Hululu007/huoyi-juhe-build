@@ -80,6 +80,17 @@ extension UnifiedImportKindLabel on UnifiedImportKind {
 ///    的封面 http 不算证据）；样本没采到时磁力计数 >0 →
 ///    磁力；一条都没有、且有标准表 → 女优库。
 /// 6. 以上都不命中（没有标准表、或读不出内容）→ unknown。
+/// 嗅探被取消（导入加固批）：GB 级 .sql 全程扫没有取消时，
+/// 用户点了取消也要把整个文件扫完才停，界面上就是取消没
+/// 反应。嗅探逐块查取消、命中抛这个；分发层按「导入已取消」
+/// 收尾，不当失败落记录。
+class UnifiedImportSniffCancelled implements Exception {
+  const UnifiedImportSniffCancelled();
+
+  @override
+  String toString() => 'UnifiedImportSniffCancelled';
+}
+
 class UnifiedImportSniffer {
   UnifiedImportSniffer._();
 
@@ -104,7 +115,10 @@ class UnifiedImportSniffer {
   /// 误判）。本方法只负责「认格式」，不改变 [sniff] 的分发
   /// 判定（分发仍走 actressDb/actressSql 两路，格式分流在
   /// 导入器与读库层按 schema_meta 做）。
-  static Future<String?> sniffLibraryFormat(String path) async {
+  static Future<String?> sniffLibraryFormat(
+    String path, {
+    bool Function()? isCancelled,
+  }) async {
     final file = File(path);
     if (!await file.exists() || await file.length() == 0) return null;
     try {
@@ -118,6 +132,9 @@ class UnifiedImportSniffer {
       var tail = '';
       var fullSeen = false;
       await for (final chunk in stream) {
+        if (isCancelled?.call() ?? false) {
+          throw const UnifiedImportSniffCancelled();
+        }
         final data = tail + latin1.decode(chunk);
         if (data.contains(slimPattern)) return slimPattern;
         if (!fullSeen && data.contains(fullPattern)) fullSeen = true;
@@ -126,12 +143,17 @@ class UnifiedImportSniffer {
             : data.substring(data.length - tailKeep);
       }
       return fullSeen ? fullPattern : null;
+    } on UnifiedImportSniffCancelled {
+      rethrow;
     } catch (_) {
       return null;
     }
   }
 
-  static Future<UnifiedImportKind> sniff(String path) async {
+  static Future<UnifiedImportKind> sniff(
+    String path, {
+    bool Function()? isCancelled,
+  }) async {
     final file = File(path);
     if (!await file.exists() || await file.length() == 0) {
       return UnifiedImportKind.unknown;
@@ -165,6 +187,9 @@ class UnifiedImportSniffer {
       try {
         final buffer = <int>[];
         await for (final chunk in maybeGunzipStream(file.openRead())) {
+          if (isCancelled?.call() ?? false) {
+            throw const UnifiedImportSniffCancelled();
+          }
           buffer.addAll(chunk);
           if (buffer.length >= _sqliteMagic.length) break;
         }
@@ -173,19 +198,26 @@ class UnifiedImportSniffer {
                 _sqliteMagic) {
           return UnifiedImportKind.actressDb;
         }
+      } on UnifiedImportSniffCancelled {
+        rethrow;
       } catch (_) {
         // 解压流读不动：留给下面的文本扫按认不出处理。
       }
     }
     // 2–5. 流式扫描（gzip 按魔数嗅探流式解压，解压失败按认不出）。
     try {
-      return await _scanStream(file);
+      return await _scanStream(file, isCancelled: isCancelled);
+    } on UnifiedImportSniffCancelled {
+      rethrow;
     } catch (_) {
       return UnifiedImportKind.unknown;
     }
   }
 
-  static Future<UnifiedImportKind> _scanStream(File file) async {
+  static Future<UnifiedImportKind> _scanStream(
+    File file, {
+    bool Function()? isCancelled,
+  }) async {
     // 解压按内容嗅探不按扩展名：明文叫 .gz、压缩叫 .sql 的
     // 改名文件与正名文件走同一条解压路（gzip_sniff.dart）。
     final stream = maybeGunzipStream(file.openRead());
@@ -221,6 +253,9 @@ class UnifiedImportSniffer {
     var sampleWindowOpen = false;
 
     await for (final chunk in stream) {
+      if (isCancelled?.call() ?? false) {
+        throw const UnifiedImportSniffCancelled();
+      }
       scannedBytes += chunk.length;
       final data = tail + latin1.decode(chunk);
       if (scannedBytes <= headWindowBytes) {

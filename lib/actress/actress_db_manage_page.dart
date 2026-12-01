@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +21,7 @@ import 'mounted_library.dart';
 import 'mounted_library_page.dart';
 import 'actress_mytv_bind.dart';
 import 'actress_neon.dart';
+import 'actress_storage_access.dart';
 import 'unified_import_page.dart';
 
 /// 统一数据库管理页（2026-11-27 双库批，全树唯一一份）：两个
@@ -94,7 +94,7 @@ class ActressDbManagePage extends StatefulWidget {
   /// 挂载登记存储（测试注入假件；默认真存储）。
   final MountedLibraryStore? mountStore;
 
-  /// 挂载选文件（测试注入；默认 file_selector 系统选择器，
+  /// 挂载选文件（测试注入；默认 SAF 原生选文件＋流式拷贝，
   /// 回本地路径）。
   final Future<String?> Function()? mountFilePicker;
 
@@ -227,27 +227,40 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
     if (picker != null) {
       picked = await picker();
     } else {
-      final file = await openFile(
-        acceptedTypeGroups: const [XTypeGroup(label: '全部文件')],
-      );
-      if (file != null) {
-        // 选择器路径在容器里不一定耐久：流式拷进应用私有
-        // 目录的挂载区再登记，登记路径长期有效。
-        try {
-          final support = await getApplicationSupportDirectory();
-          final dir = Directory(path.join(support.path, 'mounted_dbs'));
-          await dir.create(recursive: true);
-          final dest = File(path.join(dir.path, file.name));
-          final sink = dest.openWrite();
-          try {
-            await sink.addStream(file.openRead());
-          } finally {
-            await sink.close();
-          }
-          picked = dest.path;
-        } catch (_) {
-          picked = file.path;
-        }
+      // SAF 原生选文件＋流式拷贝（导入加固批）：file_selector
+      // 的 openFile 在安卓上选文件时就把整份文件读进内存再过
+      // 通道，GB 级 .db 点选即爆。改走 ActressStoragePlugin
+      // 的 pickFile 拿授权、copyDocument 原生分块拷进挂载区
+      // （选择器路径在容器里不一定耐久，拷进私有目录登记路
+      // 径长期有效），临时授权拷完即释放。
+      final access = ActressStorageAccess.instance;
+      final pickedMap = await access.pickFile();
+      final uri = pickedMap?['uri']?.toString() ?? '';
+      if (uri.isEmpty) return; // 没选/选择器打不开：按没选处理。
+      final name = pickedMap?['name']?.toString() ?? '';
+      if (!name.toLowerCase().endsWith('.db')) {
+        await ActressMytvBind.instance.releaseTemporaryGrants();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('挂载只认 .db 数据库文件，请重新选')),
+        );
+        return;
+      }
+      try {
+        final support = await getApplicationSupportDirectory();
+        final dir = Directory(path.join(support.path, 'mounted_dbs'));
+        await dir.create(recursive: true);
+        final dest = File(path.join(dir.path, name));
+        await access.copyDocument(uri, dest.path);
+        picked = dest.path;
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('没能读取所选文件：${importFailureZh(e)}')),
+        );
+        return;
+      } finally {
+        await ActressMytvBind.instance.releaseTemporaryGrants();
       }
     }
     if (picked == null || !mounted) return;
@@ -508,36 +521,42 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
     );
   }
 
-  /// 统一口里的次要方式：系统选择器选其他位置的文件（只适合
-  /// 小文件；大文件走 MYTV/db 直读）。选中先拷进收件文件再认
-  /// 库分发，导完删收件副本。
+  /// 统一口里的次要方式：系统选择器选其他位置的文件。选中先
+  /// 拷进收件文件再认库分发，导完删收件副本。
+  ///
+  /// 导入加固批（2026-12-01）：原先走 file_selector 的
+  /// openFile——安卓实现选文件时整本读进内存，只适合小文件、
+  /// GB 级点选即爆；改走 SAF 原生 pickFile＋copyDocument 流
+  /// 式拷贝，大文件与 MYTV/db 直读同级，临时授权拷完即放。
+  /// 选择器不再按扩展名预筛（.sql 没有公认 MIME、按类型筛
+  /// 会把文件藏掉），认库本来就按内容嗅探，选错当场给中文
+  /// 结果。
   Future<void> _pickOtherFileForUnifiedImport() async {
     if (_anyImporting) return;
-    final picked = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(label: '数据库文件', extensions: ['db', 'sql', 'gz']),
-      ],
-    );
-    if (picked == null || !mounted) return;
+    final access = ActressStorageAccess.instance;
+    final pickedMap = await access.pickFile();
+    final uri = pickedMap?['uri']?.toString() ?? '';
+    if (uri.isEmpty) return; // 没选/选择器打不开：按没选处理。
+    final name = pickedMap?['name']?.toString() ?? '';
     File inbox;
     try {
-      inbox = await _importService.inboxFileFor(picked.name);
-      final sink = inbox.openWrite();
-      try {
-        await sink.addStream(picked.openRead());
-      } finally {
-        await sink.close();
-      }
+      inbox = await _importService.inboxFileFor(
+        name.isEmpty ? 'picked_file' : name,
+      );
+      await access.copyDocument(uri, inbox.path);
     } catch (e) {
+      await ActressMytvBind.instance.releaseTemporaryGrants();
       if (!mounted) return;
       setState(() {
         _localUnifiedError = '导入失败：${importFailureZh(e)}';
       });
       return;
     }
+    await ActressMytvBind.instance.releaseTemporaryGrants();
+    if (!mounted) return;
     await _runUnifiedImport(
       path: inbox.path,
-      sourceName: picked.name,
+      sourceName: name,
       deleteAfter: true,
     );
   }

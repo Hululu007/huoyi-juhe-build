@@ -622,6 +622,9 @@ class ImportJobService {
       if (importedPath.isNotEmpty) {
         out.add('$importedPath.importing');
         out.add('$importedPath.importing-db');
+        // .db.gz 解压中转残件（导入加固批补）：中断在解压途
+        // 中时它留几个 GB 在私有目录，原清理清单漏了它。
+        out.add('$importedPath.dbgunzip');
         out.add(magnetStagingPathFor(importedPath));
       }
     } catch (_) {}
@@ -679,7 +682,23 @@ class UnifiedImportDispatch {
         fraction: 0,
       ),
     );
-    final kind = await UnifiedImportSniffer.sniff(path);
+    // 认库逐块查取消（导入加固批）：GB 级文件全程扫时取消
+    // 立刻停，不再扫完才假装取消过。收件文件照常删。
+    final UnifiedImportKind kind;
+    try {
+      kind = await UnifiedImportSniffer.sniff(
+        path,
+        isCancelled: isCancelled,
+      );
+    } on UnifiedImportSniffCancelled {
+      if (deleteAfter) {
+        try {
+          final file = File(path);
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+      }
+      return const ImportJobOutcome(ok: false, error: '导入已取消');
+    }
     try {
       switch (kind) {
         case UnifiedImportKind.siteLibrary:

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,6 +16,7 @@ import 'actress_generic_db.dart';
 import 'actress_json_fallback.dart';
 import 'actress_models.dart';
 import 'actress_mytv_bind.dart';
+import 'actress_storage_access.dart';
 import 'actress_working_db.dart';
 import 'actress_neon.dart';
 import 'actress_nvku_cache.dart';
@@ -655,37 +655,26 @@ class _ActressListPageState extends State<ActressListPage> {
   /// 不再要求先绑定 MYTV：导入直接落到内部工作库。
   Future<void> _startSqlImport() async {
     if (_sqlImportRunning) return;
-    // 【整搬批切片 4 改接】选文件换凡人路：pubspec 没有
-    // file_picker，凡人全 App 用 file_selector（站源管理页
-    // 统一导入同款）。不按扩展名先筛（安卓上会变成 MIME
-    // 过滤、.sql 没有公认 MIME 会被藏掉），放行全部文件，
-    // 选完在下面按扩展名验、选错有明确提示。选择器给的路
-    // 径在容器里不一定是真文件路径，先流式拷进收件文件再
-    // 走识别/导入（同站源管理页口径）。
-    XFile? picked;
-    try {
-      picked = await openFile(
-        acceptedTypeGroups: const [XTypeGroup(label: '全部文件')],
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('打不开文件选择器：${e.toString().split('\n').first}'),
-        ),
-      );
-      return;
-    }
-    if (picked == null) return; // 用户取消选择。
+    // 【导入加固批 2026-12-01】选文件改走 SAF 原生流：原
+    // file_selector 的 openFile 在安卓上选文件时就把整份文
+    // 件读进内存再过通道，GB 级 .sql/.db 点选即爆（同仓管
+    // 理页同批已改）。改走 ActressStoragePlugin 的 pickFile
+    // 拿授权 → copyDocument 原生分块拷进收件文件 → 临时授
+    // 权当场释放。不按扩展名先筛（安卓上会变成 MIME 过
+    // 滤、.sql 没有公认 MIME 会被藏掉），放行全部文件，选
+    // 完在下面按扩展名验、选错有明确提示。后续识别/导入
+    // 流程不动。
+    final access = ActressStorageAccess.instance;
+    final pickedMap = await access.pickFile();
+    final pickedUri = pickedMap?['uri']?.toString() ?? '';
+    if (pickedUri.isEmpty) return; // 用户取消/选择器打不开。
+    final pickedName = pickedMap?['name']?.toString() ?? '';
     final String pickedPath;
     try {
-      final inbox = await ActressDbImportService().inboxFileFor(picked.name);
-      final sink = inbox.openWrite();
-      try {
-        await sink.addStream(picked.openRead());
-      } finally {
-        await sink.close();
-      }
+      final inbox = await ActressDbImportService().inboxFileFor(
+        pickedName.isEmpty ? 'picked_file' : pickedName,
+      );
+      await access.copyDocument(pickedUri, inbox.path);
       pickedPath = inbox.path;
     } catch (e) {
       if (!mounted) return;
@@ -693,6 +682,8 @@ class _ActressListPageState extends State<ActressListPage> {
         const SnackBar(content: Text('没能读取所选文件：请确认文件就在本机、手机空间够用，再选一次')),
       );
       return;
+    } finally {
+      await ActressMytvBind.instance.releaseTemporaryGrants();
     }
     final lower = pickedPath.toLowerCase();
     if (!lower.endsWith('.sql') &&
