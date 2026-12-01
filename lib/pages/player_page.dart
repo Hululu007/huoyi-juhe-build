@@ -97,6 +97,12 @@ class PlayerPage extends StatefulWidget {
   /// 只按 bookId 存（平台剧 id 本身全局唯一）。
   final String? sourceScopeId;
 
+  /// 本集取到的地址播放失败时回调：取流层若在页外还有一层解析缓存
+  /// （站源的 DramaPlaySourceCache），由入口方据此逐出该集缓存，
+  /// 保证静默重试与手动重试都重新解析、不拿死地址重播。页内的
+  /// [_sources] 失效由本页自己在 _fail 里做，两层缺一不可。
+  final void Function(Chapter episode)? onSourceFailed;
+
   /// 底部 band 装饰数据的可注入 loader（默认走 ApiClient，best-effort：
   /// 失败就缺省，不打扰播放）。测试注入用。
   final Future<SeriesDetail> Function(String bookId)? seriesLoader;
@@ -165,6 +171,7 @@ class PlayerPage extends StatefulWidget {
     this.historyStore,
     this.loadDiagnostics,
     this.sourceScopeId,
+    this.onSourceFailed,
     this.seriesLoader,
     this.initialSeriesDetail,
     this.danmakuFetcher,
@@ -1799,7 +1806,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   /// [silent] 是 [_retrySilently] 发起的重试：不重置重试次数，
-  /// [avoidVariant] 是刚失败的那一档清晰度。
+  /// [avoidVariant] 是刚失败的那一档（清晰度名；站源主地址不在
+  /// variants 表里时传主地址本身，见 variantAfterFailure）。
   Future<void> _loadVideo({
     bool refresh = false,
     bool autoplay = true,
@@ -2180,6 +2188,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       },
     );
     _sources.invalidate(widget.eps[_index].itemId);
+    // 页外解析缓存（站源）同步逐出：否则重试时页内缓存虽已失效，
+    // loader 仍会命中页外缓存把同一条死地址秒回（取址阶段 0ms）。
+    widget.onSourceFailed?.call(widget.eps[_index]);
     if (_retrySilently()) return;
     if (_tryPostDisplayDecoderFallback()) return;
     _prefetchTimer?.cancel();

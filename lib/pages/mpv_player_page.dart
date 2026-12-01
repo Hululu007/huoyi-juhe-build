@@ -64,6 +64,7 @@ class MpvPlayerPage extends StatefulWidget {
     this.shortSeries = false,
     required this.onFallbackToExo,
     this.onSwitchToMdk,
+    this.onSourceFailed,
   });
 
   final String bookId;
@@ -86,6 +87,11 @@ class MpvPlayerPage extends StatefulWidget {
   /// 以全量原始参数、不带 forceExo 重建，路由按新偏好落 MDK 页。
   /// 为空时改选 MDK 退化为切回 EXO（不丢用户所在集与位置）。
   final void Function(int episodeIndex, Duration? position)? onSwitchToMdk;
+
+  /// 本集地址播放失败时回调（见 PlayerPage.onSourceFailed）：
+  /// 本页在失败点先逐出自己的 [_sources] 条目，再经此逐出页外
+  /// 解析缓存，保证手动重试重新取址。
+  final void Function(Chapter episode)? onSourceFailed;
 
   @override
   State<MpvPlayerPage> createState() => _MpvPlayerPageState();
@@ -300,12 +306,21 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
     } catch (error, stack) {
       AppLog.w('mpv', 'MPV 起播失败', error: error, stack: stack);
       if (_disposed || generation != _loadGeneration) return;
+      _evictFailedSource(episode);
       setState(() {
         _loading = false;
         _errorText = '视频加载失败，可能是网络不稳定或这条线路暂时不可用，可以重试或切回 EXO 播放';
         _errorSuggestsExo = true;
       });
     }
+  }
+
+  /// 失败逐出：页内取址缓存与页外解析缓存（站源）一起逐出本集，
+  /// 否则手动重试会原样命中同一条死地址（本页没有 EXO 页的
+  /// 静默回退阶梯，重试重新取址是唯一的自动备路）。
+  void _evictFailedSource(Chapter episode) {
+    _sources.invalidate(episode.itemId);
+    widget.onSourceFailed?.call(episode);
   }
 
   /// 续播起点：显式入口位置只对入页那一集生效；其余按统一判定
@@ -385,6 +400,9 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
         if (_disposed || error.isEmpty) return;
         AppLog.w('mpv', 'MPV 播放错误：$error');
         if (_errorText != null) return;
+        if (_index >= 0 && _index < widget.eps.length) {
+          _evictFailedSource(widget.eps[_index]);
+        }
         setState(() {
           _errorText = '播放中断了，可能是网络不稳定或这条线路暂时不可用，可以重试或切回 EXO 播放';
           _errorSuggestsExo = true;

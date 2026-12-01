@@ -86,6 +86,11 @@ enum VideoSourceResolution {
     Found(String, Vec<u8>),
     CodecRejected,
     NotFound,
+    /// Fallback probing could not decide (deadline spent or a fallback
+    /// fetch failed): the chain itself is suspect, unlike [Self::NotFound]
+    /// where every door answered and the episode simply has no playable
+    /// source. Kept apart so the client can tell 缺源 from 整链失效.
+    Inconclusive,
 }
 
 impl VideoSourceResolution {
@@ -187,8 +192,10 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
         // 这里透传出去，缺字段时为 null（Dart 侧保持旧行为，见 player_page）。
         let vertical = episode_vertical_value(&parsed.root, Some(&video_id));
 
-        if matches!(resolved, VideoSourceResolution::NotFound)
-            && legacy_raw_response_has_playable_url(&parsed)
+        if matches!(
+            resolved,
+            VideoSourceResolution::NotFound | VideoSourceResolution::Inconclusive
+        ) && legacy_raw_response_has_playable_url(&parsed)
         {
             log::info!(
                 "stream trace request={source_trace_id} event=final mode={} selected_source=v5 bodies=1 quality_count=0 result=legacy_raw",
@@ -203,6 +210,11 @@ fn handle_video<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult
                 return Err(ApiError::Internal("该视频暂不支持播放".to_string()));
             }
             VideoSourceResolution::NotFound => {
+                // 各道门都应答了、只是这一集确实没有可播的源（缺源），
+                // 与整链失效分开报，客户端据此给「本集暂无播放源」提示。
+                return Err(ApiError::Internal("本集暂无可播放的源".to_string()));
+            }
+            VideoSourceResolution::Inconclusive => {
                 return Err(ApiError::Internal("视频取流失败，请稍后重试".to_string()));
             }
         };
@@ -963,7 +975,7 @@ async fn resolve_video_source_until(
     {
         FallbackResolution::Found(url, key) => VideoSourceResolution::Found(url, key),
         FallbackResolution::CodecRejected => VideoSourceResolution::CodecRejected,
-        FallbackResolution::Inconclusive => VideoSourceResolution::NotFound,
+        FallbackResolution::Inconclusive => VideoSourceResolution::Inconclusive,
         FallbackResolution::NotFound => {
             if matches!(direct, VideoSourceResolution::CodecRejected) {
                 VideoSourceResolution::CodecRejected

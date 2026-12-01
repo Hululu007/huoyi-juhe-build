@@ -161,6 +161,28 @@ EpisodeVariant? fallbackVariant(List<EpisodeVariant> variants, String failed) {
   return null;
 }
 
+/// The stream to try after the one at [currentUrl] failed to start.
+///
+/// [failed] is the failed variant's name when the playing stream is listed
+/// in [variants] (official path: the rendition list includes the primary),
+/// which keeps [fallbackVariant]'s next-lower-then-higher order. Site
+/// sources list only the alternates — the primary is not among them — so
+/// when the name lookup misses, the first listed stream whose URL differs
+/// from [currentUrl] is the switch target. Null when no other stream
+/// exists.
+EpisodeVariant? variantAfterFailure(
+  List<EpisodeVariant> variants,
+  String failed,
+  String currentUrl,
+) {
+  final byName = fallbackVariant(variants, failed);
+  if (byName != null) return byName;
+  for (final variant in variants) {
+    if (variant.url != currentUrl) return variant;
+  }
+  return null;
+}
+
 /// Lenient `vertical` decoding for the backend response.
 bool? _verticalOf(dynamic value) {
   if (value is bool) return value;

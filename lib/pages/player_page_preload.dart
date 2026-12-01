@@ -254,7 +254,10 @@ extension _PlayerPagePreload on _PlayerPageState {
             refresh: true,
             autoplay: _lastAutoplay,
             silent: true,
-            avoidVariant: _currentVariantName(),
+            // 站源的 variants 只列备选线路、主地址不在表里，按名认领
+            // 会落空；认领不到名就传主地址本身，_episodeSource 据此
+            // 挑第一条不同地址的备选（variantAfterFailure）。
+            avoidVariant: _currentVariantName() ?? _currentSource?.url,
           ),
         );
       case PlaybackFallbackStep.decoderSoft:
@@ -328,7 +331,8 @@ extension _PlayerPagePreload on _PlayerPageState {
     }
     // 换档只为这一次起播，不写进 [QualityMemory]。
     if (avoidVariant != null) {
-      if (fallbackVariant(online.variants, avoidVariant) case final variant?) {
+      if (variantAfterFailure(online.variants, avoidVariant, online.url)
+          case final variant?) {
         online = online.withVariant(variant);
         height = variant.height > 0 ? variant.height : null;
       }

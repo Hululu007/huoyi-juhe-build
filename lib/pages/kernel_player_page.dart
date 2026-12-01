@@ -43,6 +43,7 @@ class KernelPlayerPage extends StatelessWidget {
     this.historyStore,
     this.loadDiagnostics,
     this.sourceScopeId,
+    this.onSourceFailed,
     this.seriesLoader,
     this.initialSeriesDetail,
     this.danmakuFetcher,
@@ -73,6 +74,9 @@ class KernelPlayerPage extends StatelessWidget {
   final SeriesDetail? initialSeriesDetail;
   final PlayerLoadDiagnostics? loadDiagnostics;
   final String? sourceScopeId;
+
+  /// 透传给各内核页的失败逐出回调（见 PlayerPage.onSourceFailed）。
+  final void Function(Chapter episode)? onSourceFailed;
   final Future<SeriesDetail> Function(String bookId)? seriesLoader;
   final Future<PlayletCommentPage> Function(DanmakuFetchRequest request)?
       danmakuFetcher;
@@ -112,6 +116,7 @@ class KernelPlayerPage extends StatelessWidget {
       historyStore: historyStore,
       loadDiagnostics: loadDiagnostics,
       sourceScopeId: sourceScopeId,
+      onSourceFailed: onSourceFailed,
       seriesLoader: seriesLoader,
       initialSeriesDetail: initialSeriesDetail,
       danmakuFetcher: danmakuFetcher,
@@ -151,6 +156,7 @@ class KernelPlayerPage extends StatelessWidget {
           historyStore: historyStore,
           loadDiagnostics: loadDiagnostics,
           sourceScopeId: sourceScopeId,
+          onSourceFailed: onSourceFailed,
           seriesLoader: seriesLoader,
           initialSeriesDetail: initialSeriesDetail,
           danmakuFetcher: danmakuFetcher,
@@ -202,6 +208,7 @@ class KernelPlayerPage extends StatelessWidget {
           position,
           forceExo: false,
         ),
+        onSourceFailed: onSourceFailed,
       );
     }
     if (kernel == PlaybackKernel.mdk) {
@@ -229,6 +236,7 @@ class KernelPlayerPage extends StatelessWidget {
           position,
           forceExo: false,
         ),
+        onSourceFailed: onSourceFailed,
       );
     }
     return buildExoPage();

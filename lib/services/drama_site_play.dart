@@ -670,6 +670,15 @@ Future<void> openDramaSitePlayback(
               final source = await resolveSource(chapter);
               return source.toResponse();
             },
+            // 播放失败逐出解析缓存：页内 EpisodeSourceCache 失效只挡
+            // 一层，DramaPlaySourceCache 不逐出的话，重试（静默阶梯
+            // 与手动）都会命中同一条死地址秒回（取址阶段 0ms）。
+            onSourceFailed: (chapter) =>
+                DramaPlaySourceCache.instance.invalidate(
+                  siteId: siteId,
+                  seriesId: seriesId,
+                  videoId: chapter.itemId,
+                ),
           ),
         ),
       );
