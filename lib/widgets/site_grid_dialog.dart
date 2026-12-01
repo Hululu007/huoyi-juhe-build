@@ -36,7 +36,11 @@ extension SiteGridZoneLabel on SiteGridZone {
 /// 列表分类」）：影视区的内置区按内容形态分类——非成人视频归
 /// 「影视」，成人影视按来源形态二级拆 Python / Jar / 书源 / 其他
 /// （分类规则在 services/site_category.dart，调用方组表时算好，
-/// 弹窗内不猜）。新组只在调用方给了条目时才出现，不影响老调用点。
+/// 弹窗内不猜）。novel / adultNovel / audio / adultAudio 四组是
+/// 小说 / 听书区切换面用的阅读分组（2026-12-02 补，与 site_category
+/// 的小说 / 成人小说 / 听书 / 成人听书四类同名同义，组表在
+/// services/reading_zone_sites.dart）。新组只在调用方给了条目时
+/// 才出现，不影响老调用点。
 enum SiteGridGroup {
   shortDrama,
   video,
@@ -46,6 +50,10 @@ enum SiteGridGroup {
   adultFilmJar,
   adultFilmBook,
   adultFilmOther,
+  novel,
+  adultNovel,
+  audio,
+  adultAudio,
 }
 
 extension SiteGridGroupLabel on SiteGridGroup {
@@ -58,6 +66,10 @@ extension SiteGridGroupLabel on SiteGridGroup {
     SiteGridGroup.adultFilmJar => '成人影视 · Jar 站',
     SiteGridGroup.adultFilmBook => '成人影视 · 书源站',
     SiteGridGroup.adultFilmOther => '成人影视 · 其他',
+    SiteGridGroup.novel => '小说',
+    SiteGridGroup.adultNovel => '成人小说',
+    SiteGridGroup.audio => '听书',
+    SiteGridGroup.adultAudio => '成人听书',
   };
 }
 

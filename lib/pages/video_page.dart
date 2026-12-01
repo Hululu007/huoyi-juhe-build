@@ -341,13 +341,10 @@ List<({String id, String name, String kind})> visibleFilmZoneSites(
   final readingOrder = coreReadingSiteIds.toList();
   for (final id in readingOrder) {
     final kind = coreReadingKinds[id] ?? 'novel';
-    if (coreAdultReadingSiteIds.contains(id)) {
-      final tier = adultTierForIndex(
-        readingOrder.indexOf(id),
-        readingOrder.length,
-      );
-      if (!adultTierUnlocked(tier, xp)) continue;
-    }
+    // 成人分档可见性走区判据单点（zone_source_gate 的
+    // coreReadingSiteVisibleInZone，与小说 / 听书区站表同一公式、
+    // 同一把锁；非成人站在该函数里恒可见，行为与旧内联一致）。
+    if (!coreReadingSiteVisibleInZone(id, xp)) continue;
     out.add((id: id, name: coreReadingSiteNames[id] ?? id, kind: kind));
   }
   return out;
