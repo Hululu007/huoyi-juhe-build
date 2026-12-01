@@ -894,7 +894,16 @@ void main() {
       expect(find.text('女优库'), findsNothing);
     });
 
-    testWidgets('列表页第二排按册别标签筛选', (tester) async {
+    testWidgets('列表页无分类片行、名单默认全量', (tester) async {
+      // 2026-12-02 用户令：名单页「三册全部/中文字幕/…」整
+      // 排分类片摘除，名单恒全量、不再按分类筛。此前的
+      // 「第二排按册别标签筛选」用例测的是更早的标签行
+      // （2026-11-29 已整维撤除），随分类片行一并作废，
+      // 改钉新口径：分类片一个不出、名单不分标签全出。
+      tester.view.physicalSize = const Size(800, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       await seedPerson('有码女', tags: ['有码']);
       await seedPerson('无码男', sex: 'male', tags: ['无码']);
       await seedPerson('欧美女', tags: ['欧美']);
@@ -909,24 +918,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('无标签者'), findsOneWidget);
-      await tester.tap(find.text('有码'));
-      await tester.pumpAndSettle();
+      for (final label in ['三册全部', '中文字幕', '新作上市', '无码流出', '类型', '发行商']) {
+        expect(find.text(label), findsNothing, reason: label);
+      }
       expect(find.text('有码女'), findsOneWidget);
-      expect(find.text('无码男'), findsNothing);
-      expect(find.text('无标签者'), findsNothing);
-      await tester.tap(find.text('无码'));
-      await tester.pumpAndSettle();
       expect(find.text('无码男'), findsOneWidget);
-      expect(find.text('有码女'), findsNothing);
-      await tester.tap(find.text('欧美'));
-      await tester.pumpAndSettle();
       expect(find.text('欧美女'), findsOneWidget);
-      expect(find.text('无码男'), findsNothing);
-      await tester.tap(find.text('三册全部'));
-      await tester.pumpAndSettle();
       expect(find.text('无标签者'), findsOneWidget);
-      expect(find.text('有码女'), findsOneWidget);
     });
 
     testWidgets('头像占位显示姓氏大字', (tester) async {
