@@ -12,7 +12,7 @@ import 'package:fqapp/services/source_registry.dart';
 /// 背景：搜索页综合 tab 只查番茄后端，搜「神瞳」只出小说结果；「站源」
 /// 页签只搜站表站，还排除午夜 jar 内置站、不含核心阅读站。全局搜索
 /// （searchAllSites）以登记表为准全量查：站表行 + 登记条目（含午夜 jar
-/// 内置站）+ 核心阅读站 31 个，门禁沿用影视区境界分档口径。
+/// 内置站）+ 核心阅读站 38 个，门禁沿用影视区境界分档口径。
 class _FakeClient implements DramaSiteContentClient {
   _FakeClient({this.items = const [], this.error, this.delay = Duration.zero});
 
@@ -107,10 +107,10 @@ void main() {
     expect(ids, isNot(contains('original')));
     expect(ids, isNot(contains('remote_1')));
     expect(ids, isNot(contains('off_1')));
-    // 核心阅读站 31 个全收，阅读标记正确。
+    // 核心阅读站 38 个全收，阅读标记正确。
     final reading = targets.where((t) => t.readingCore).toList();
     expect(reading.length, coreReadingSiteIds.length);
-    expect(reading.length, 31);
+    expect(reading.length, 38);
     expect(reading.map((t) => t.id).toSet(), containsAll(coreReadingSiteIds));
   });
 
@@ -138,7 +138,7 @@ void main() {
     expect(bareDisabled.map((t) => t.id), isNot(contains('aisxpc')));
   });
 
-  test('类型过滤：小说只出小说、漫画 11 个、听书 6 个含书音FM', () {
+  test('类型过滤：小说只出小说、漫画 11 个、听书 13 个含书音FM', () {
     final novels = globalSearchTargets(
       dramaSiteRows: const [DramaSite('row1', '站表站')],
       customEntries: const [],
@@ -171,6 +171,13 @@ void main() {
       'ximalaya',
       'hongguo',
       'shuyinfm',
+      'tingshuwang',
+      'lrts',
+      'bilibili',
+      'yuntu',
+      'bookan',
+      'asmrmoon',
+      'asmrhoney',
     });
   });
 
@@ -218,7 +225,9 @@ void main() {
     ).map((t) => t.id).toList();
 
     // 阅读成人站按登记顺序分档：buliang 居第 1 档（2026-11-29
-    // 放低后 xp 0 即开）；hsvoice31 居第 4 档（15000 开）；
+    // 放低后 xp 0 即开）；hsvoice31 居第 3 档（8000 开；
+    // 2026-12-02 听书补齐后名单 31→38 站、其下标档位随之
+    // 由第 4 档降为第 3 档，名单相对公式的固有结果）；
     // aabook 不在成人表里，始终可见。
     expect(coreAdultReadingSiteIds, contains('buliang'));
     expect(coreAdultReadingSiteIds, contains('hsvoice31'));
@@ -359,7 +368,7 @@ void main() {
     expect(results, isEmpty);
   });
 
-  test('searchAllSites 真登记表 + 假客户端：听书页签搜出 6 个听书站', () async {
+  test('searchAllSites 真登记表 + 假客户端：听书页签搜出 13 个听书站', () async {
     SharedPreferences.setMockInitialValues({});
     final seen = <String>[];
     final results = await searchAllSites(
@@ -371,7 +380,8 @@ void main() {
         return _FakeClient(items: [_item('1', '神瞳·${target.name}')]);
       },
     );
-    // 6 个听书站（含书音FM）全被搜到，且都走了阅读客户端标记。
+    // 13 个听书站（含书音FM 与 2026-12-02 新补 7 站）全被搜到，
+    // 且都走了阅读客户端标记。
     expect(seen.toSet(), {
       'tingyou',
       'hsvoice31',
@@ -379,8 +389,15 @@ void main() {
       'ximalaya',
       'hongguo',
       'shuyinfm',
+      'tingshuwang',
+      'lrts',
+      'bilibili',
+      'yuntu',
+      'bookan',
+      'asmrmoon',
+      'asmrhoney',
     });
-    expect(results.length, 6);
+    expect(results.length, 13);
     expect(results.every((r) => r.readingCore), isTrue);
     expect(results.every((r) => r.contentType == ContentType.audio), isTrue);
   });

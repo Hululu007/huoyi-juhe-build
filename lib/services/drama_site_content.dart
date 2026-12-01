@@ -4377,7 +4377,11 @@ class CoreReadingContentClient implements DramaSiteContentClient {
 }
 
 /// 核心阅读站 id（与 Rust 阅读区路由的 site_id 一一对应）。
-/// 小说 14、漫画 11、听书 6，共 31 个（火蚁TV 内置全部）。
+/// 小说 14、漫画 11、听书 13，共 38 个（火蚁TV 内置全部；
+/// 听书 13 = 原 6 站＋2026-12-02 自火蚁TV 补齐的 7 站：
+/// tingshuwang、lrts、bilibili、yuntu、bookan、asmrmoon、
+/// asmrhoney，新站一律追加在听书段末尾，不动既有站序——
+/// 成人分档按本表下标算，挪序会改既有站档位）。
 const Set<String> coreReadingSiteIds = {
   // 小说
   '1000novel', '69story', 'aabook', 'buliang', 'canovel', 'cheniyo',
@@ -4387,6 +4391,8 @@ const Set<String> coreReadingSiteIds = {
   'kxmanhua', 'mhbl', 'modu18', 'nnhanman', 'tencent',
   // 听书
   'tingyou', 'hsvoice31', 'hysxs', 'ximalaya', 'hongguo', 'shuyinfm',
+  'tingshuwang', 'lrts', 'bilibili', 'yuntu', 'bookan', 'asmrmoon',
+  'asmrhoney',
 };
 
 /// 核心阅读站的类型：novel（小说）、comic（漫画）、audio（听书）。
@@ -4401,6 +4407,9 @@ const Map<String, String> coreReadingKinds = {
   'nnhanman': 'comic', 'tencent': 'comic',
   'tingyou': 'audio', 'hsvoice31': 'audio', 'hysxs': 'audio',
   'ximalaya': 'audio', 'hongguo': 'audio', 'shuyinfm': 'audio',
+  'tingshuwang': 'audio', 'lrts': 'audio', 'bilibili': 'audio',
+  'yuntu': 'audio', 'bookan': 'audio', 'asmrmoon': 'audio',
+  'asmrhoney': 'audio',
 };
 
 /// 核心阅读站的显示名（站名取 Rust 模块头里的站名；成人站按规则
@@ -4421,19 +4430,21 @@ const Map<String, String> coreReadingSiteNames = {
   // 听书
   'tingyou': '听友听书', 'hsvoice31': '🔞黄色有声小说',
   'hysxs': '🔞H有声小说', 'ximalaya': '喜马拉雅', 'hongguo': '红果听书',
-  'shuyinfm': '书音FM',
+  'shuyinfm': '书音FM', 'tingshuwang': '听书网', 'lrts': '懒人听书',
+  'bilibili': '哔哩哔哩听书', 'yuntu': '云图听书', 'bookan': '博看听书',
+  'asmrmoon': '🔞ASMR MOON', 'asmrhoney': '🔞ASMRHoney',
 };
 
 /// 核心阅读站里的成人站（按 py 源内自带成人标识判定，与站名猜测无关）。
-/// 小说 12、漫画 4、听书 2，共 18 个；其余 13 个为非成人。
+/// 小说 12、漫画 4、听书 4，共 20 个；其余 18 个为非成人。
 const Set<String> coreAdultReadingSiteIds = {
   // 小说 12
   '1000novel', '69story', 'buliang', 'canovel', 'cheniyo', 'cjg',
   'h528', 'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'yinse',
   // 漫画 4
   '55comics', 'csmanhua', 'ho5ho', 'modu18',
-  // 听书 2
-  'hsvoice31', 'hysxs',
+  // 听书 4
+  'hsvoice31', 'hysxs', 'asmrmoon', 'asmrhoney',
 };
 
 /// 阅读区核心站的客户端工厂：核心站 id 进，核心阅读客户端出；

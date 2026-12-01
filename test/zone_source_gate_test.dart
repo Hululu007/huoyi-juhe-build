@@ -312,10 +312,26 @@ void main() {
       // yinse 下标 13 → 第 2 档（门槛 3000）：0 不可见、3000 可见。
       expect(coreReadingSiteVisibleInZone('yinse', 0), isFalse);
       expect(coreReadingSiteVisibleInZone('yinse', 3000), isTrue);
-      // hsvoice31 下标 26 → 第 4 档（门槛 15000）：8000 不可见。
-      expect(coreReadingSiteVisibleInZone('hsvoice31', 8000), isFalse);
+      // hsvoice31 下标 26 → 第 3 档（门槛 8000）：2026-12-02
+      // 听书补齐后名单 31→38 站，其档位由第 4 档降为第 3 档
+      // （名单相对公式的固有结果，锁与门槛未动）。
+      expect(coreReadingSiteVisibleInZone('hsvoice31', 0), isFalse);
+      expect(coreReadingSiteVisibleInZone('hsvoice31', 8000), isTrue);
       expect(coreReadingSiteVisibleInZone('hsvoice31', 15000), isTrue);
+      expect(coreReadingSiteVisibleInZone('hysxs', 8000), isTrue);
       expect(coreReadingSiteVisibleInZone('hysxs', 15000), isTrue);
+      // 新补成人听书站 asmrmoon/asmrhoney 下标 36/37 → 第 4 档
+      // （门槛 15000）：8000 不可见、15000 可见。
+      expect(coreReadingSiteVisibleInZone('asmrmoon', 8000), isFalse);
+      expect(coreReadingSiteVisibleInZone('asmrmoon', 15000), isTrue);
+      expect(coreReadingSiteVisibleInZone('asmrhoney', 8000), isFalse);
+      expect(coreReadingSiteVisibleInZone('asmrhoney', 15000), isTrue);
+      // 新补普通听书站恒可见。
+      expect(coreReadingSiteVisibleInZone('tingshuwang', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('lrts', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('bilibili', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('yuntu', 0), isTrue);
+      expect(coreReadingSiteVisibleInZone('bookan', 0), isTrue);
     });
 
     test('锁临时关闭时全部成人站可见（现行口径，不硬藏）', () {

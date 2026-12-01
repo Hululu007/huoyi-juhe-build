@@ -23,7 +23,7 @@ import 'embedded_test_entries.dart';
 /// 第 4 档 69）+ 不分档影视行 68（从未进核心的 jar/种子站
 /// 与 YouTube 行；芽果/AI淫航/幻影AI 各 jar+种子两行共 6 行是
 /// 短剧站，不分档；2026-11-09 复核又摘掉 AI不用钱与黄果漫剧
-/// 2 行种子）；阅读档位按 31 站登记顺序的固定分档
+/// 2 行种子）；阅读档位按 38 站登记顺序的固定分档
 /// （阅读站表不变，变了再改这里）。
 /// 行数与 video_page_tier_test 的统一表一致（382 行）；旧注里的
 /// 289 行（240 分档 + 49 不分档）是种子 115 条、登记表 201 站时代
@@ -49,18 +49,19 @@ void main() {
       .where((id) => !coreAdultReadingSiteIds.contains(id))
       .toList();
 
-  /// 各档的成人阅读站（按阅读登记表下标分档：31 站，8/8/8/7）。
+  /// 各档的成人阅读站（按阅读登记表下标分档：38 站；
+  /// 2026-12-02 听书补齐 7 站后名单 31→38，档位按名单相对
+  /// 公式整体重排：hwg4/jywx2 降入第 1 档、ho5ho 降入第 2 档、
+  /// hsvoice31/hysxs 降入第 3 档，新成人站 asmrmoon/asmrhoney
+  /// 居第 4 档）。
   const readingTierAdult = <int, List<String>>{
     0: [
       '1000novel', '69story', 'buliang', 'canovel', 'cheniyo', 'cjg',
-      'h528',
+      'h528', 'hwg4', 'jywx2',
     ],
-    1: [
-      'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'yinse', '55comics',
-      'csmanhua',
-    ],
-    2: ['ho5ho', 'modu18'],
-    3: ['hsvoice31', 'hysxs'],
+    1: ['lbwen', 'ssxxs', 'yinse', '55comics', 'csmanhua', 'ho5ho'],
+    2: ['modu18', 'hsvoice31', 'hysxs'],
+    3: ['asmrmoon', 'asmrhoney'],
   };
 
   test('修为 0 时不分档 + 第 1 档站可见，第 2 档起不露', () {
@@ -105,8 +106,8 @@ void main() {
     //（missav 只剩种子行）。
     expect(ids.contains('seed_missav'), isFalse);
     expect(ids.contains('jar:zakatv:ZakaJavrate'), isFalse);
-    // 阅读第 1 档（1000novel）初始已开；第 4 档（hsvoice31）
-    // 3000 修为还看不到。
+    // 阅读第 1 档（1000novel）初始已开；第 3 档（hsvoice31，
+    // 门槛 8000）3000 修为还看不到。
     expect(ids.contains('1000novel'), isTrue);
     expect(ids.contains('hsvoice31'), isFalse);
     // 视频不分档 65 + 第 1 档 66 + 第 2 档 116 = 247（站点库批后
@@ -138,14 +139,19 @@ void main() {
           readingTierAdult[1]!.length +
           readingTierAdult[2]!.length,
     );
-    // 第 3 档的成人阅读站（ho5ho）在 8000（化神，第 3 档新门槛）
-    // 出现；第 4 档（hsvoice31）还不出现。
+    // 第 2 档的成人阅读站（ho5ho）在 8000 早已出现；第 3 档
+    // （hsvoice31，门槛 8000）在 8000 出现；第 4 档
+    // （asmrmoon/asmrhoney）还不出现。
     expect(
       at8000.any((s) => s.id == 'ho5ho'),
       isTrue,
     );
     expect(
       at8000.any((s) => s.id == 'hsvoice31'),
+      isTrue,
+    );
+    expect(
+      at8000.any((s) => s.id == 'asmrmoon'),
       isFalse,
     );
     final at15000 = visibleFilmZoneSites(15000, entries);
@@ -167,7 +173,7 @@ void main() {
   test('炼虚 15000 时全部开完，四类齐全，无重复 id', () {
     gateOff();
     final sites = visibleFilmZoneSites(15000, entries);
-    // 视频 377 行；阅读 31 站。（站点库批口径，见文件头注）
+    // 视频 377 行；阅读 38 站。（站点库批口径，见文件头注）
     expect(
       sites.where((s) => s.kind == 'video').length,
       377,

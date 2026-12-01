@@ -114,21 +114,26 @@ void main() {
   });
 
   group('readingZoneSiteEntries 听书区', () {
-    test('核心听书站全集（含 2 个成人站），分组正确', () {
+    test('核心听书站全集（含 4 个成人站），分组正确', () {
       final entries = readingZoneSiteEntries(ReadingZone.audio, const [], 0);
       final ids = idsOf(entries);
       expect(ids.first, readingZoneMergedSiteId);
       for (final id in [
         'tingyou', 'hsvoice31', 'hysxs', 'ximalaya', 'hongguo', 'shuyinfm',
+        'tingshuwang', 'lrts', 'bilibili', 'yuntu', 'bookan', 'asmrmoon',
+        'asmrhoney',
       ]) {
         expect(ids, contains(id), reason: '听书核心站 $id 应在听书区站表');
       }
-      expect(ids.length, 1 + 6);
+      expect(ids.length, 1 + 13);
       SiteGridGroup groupOf(String id) =>
           entries.firstWhere((entry) => entry.id == id).group;
       expect(groupOf('ximalaya'), SiteGridGroup.audio);
+      expect(groupOf('tingshuwang'), SiteGridGroup.audio);
       expect(groupOf('hsvoice31'), SiteGridGroup.adultAudio);
       expect(groupOf('hysxs'), SiteGridGroup.adultAudio);
+      expect(groupOf('asmrmoon'), SiteGridGroup.adultAudio);
+      expect(groupOf('asmrhoney'), SiteGridGroup.adultAudio);
     });
 
     test('小说核心站不串入听书表；music 导入源归听书', () {
@@ -157,8 +162,13 @@ void main() {
         readingZoneSiteEntries(ReadingZone.audio, const [], 0),
       );
       expect(audioIds, contains('ximalaya'));
-      expect(audioIds, isNot(contains('hsvoice31'))); // 第 4 档
+      expect(audioIds, contains('tingshuwang')); // 新补普通站恒可见
+      // hsvoice31/hysxs 现居第 3 档（门槛 8000；2026-12-02 名单
+      // 31→38 站后由第 4 档降档，名单相对公式的固有结果）。
+      expect(audioIds, isNot(contains('hsvoice31')));
       expect(audioIds, isNot(contains('hysxs')));
+      expect(audioIds, isNot(contains('asmrmoon'))); // 第 4 档
+      expect(audioIds, isNot(contains('asmrhoney'))); // 第 4 档
     });
 
     test('锁生效 + 修为拉满：成人核心站全数回表', () {
@@ -168,6 +178,8 @@ void main() {
       );
       expect(audioIds, contains('hsvoice31'));
       expect(audioIds, contains('hysxs'));
+      expect(audioIds, contains('asmrmoon'));
+      expect(audioIds, contains('asmrhoney'));
     });
 
     test('导入成人源不受境界控制：锁生效 + 修为 0 也在表', () {
