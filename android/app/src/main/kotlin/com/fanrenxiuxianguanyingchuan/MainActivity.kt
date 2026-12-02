@@ -35,6 +35,10 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(PlayerSystemUiPlugin())
         flutterEngine.plugins.add(SystemTtsPlugin())
         flutterEngine.plugins.add(LocalBookPickerPlugin())
+        // 外部打开接收（fqapp/external_intake）：电报/文件管理器点开
+        // 站源文件选本 App 时，接住 VIEW intent、保留原名交 Dart
+        // 的 intake 分流，见 ExternalIntakePlugin。
+        flutterEngine.plugins.add(ExternalIntakePlugin())
         flutterEngine.plugins.add(LibraryBackupPlugin())
         flutterEngine.plugins.add(FanqieAccountPlugin())
         // 官方系统分享是 Intent.ACTION_SEND；没有可分享的应用时回 false。

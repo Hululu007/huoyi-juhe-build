@@ -76,6 +76,7 @@ import 'services/local_proxy_preferences.dart';
 import 'services/local_proxy_route.dart';
 import 'services/system_proxy.dart';
 import 'widgets/editable_bottom_nav_bar.dart';
+import 'widgets/external_intake_presenter.dart';
 import 'widgets/lazy_indexed_stack.dart';
 import 'widgets/cultivation_level_up_dialog.dart';
 import 'widgets/home/home_design.dart';
@@ -405,6 +406,18 @@ class _FqAppState extends State<FqApp> {
   final _navigatorKey = isWindowsDesktop
       ? DesktopPlatform.navigatorKey
       : GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    // 外部打开导入（导入核查第二卷）：首帧后绑定 intake 呈现
+    // 协调——用户在电报/文件管理器里点开站源文件选本 App 时，
+    // 原生层送来的文件在这里排队分流导入并给中文结果。桌面版
+    // 没有原生接收侧，绑定后两路来源都自然静默。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ExternalIntakePresenter.instance.bind(_navigatorKey);
+    });
+  }
 
   @override
   void dispose() {
