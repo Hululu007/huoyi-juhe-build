@@ -61,6 +61,33 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 外部打开导入（导入核查第二卷）：在电报/文件管理器里
+                 点开本站源文件（.py/.js/.json/.xbpq/.html/.idjplugin/
+                 .sql/.db/.gz）时，本 App 出现在「打开方式」里。intent
+                 由 ExternalIntakePlugin 接住、保留原始文件名交给 Dart
+                 的 intake 分流，门后全是现行解析器，不在此判型。
+                 MIME 取发送方常用口径并集：py/js 多为 text/* 或
+                 octet-stream 兜底，库文件多为 octet-stream/sqlite/
+                 gzip——收宽了不要紧，分流认不出会保留原名中文报错。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/html"/>
+                <data android:mimeType="text/x-python"/>
+                <data android:mimeType="application/x-python"/>
+                <data android:mimeType="text/javascript"/>
+                <data android:mimeType="application/javascript"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/x-sqlite3"/>
+                <data android:mimeType="application/vnd.sqlite3"/>
+                <data android:mimeType="application/gzip"/>
+                <data android:mimeType="application/x-gzip"/>
+                <data android:mimeType="application/java-archive"/>
+            </intent-filter>
         </activity>
         <!-- 软件内更新（B8）：把应用支持目录里的新版安装包以 content URI
              交给系统安装器，authority 与 AppUpdatePlugin 里拼的一致。 -->

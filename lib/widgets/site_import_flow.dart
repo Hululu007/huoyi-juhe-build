@@ -105,7 +105,7 @@ Future<SiteImportFlowResult> _importLocalFilesFlow(
   try {
     files = await pickTextFiles(
       label: '本地源文件',
-      extensions: const ['py', 'json', 'html', 'htm', 'js'],
+      extensions: const ['py', 'json', 'html', 'htm', 'js', 'xbpq'],
     );
   } catch (e) {
     if (context.mounted) {

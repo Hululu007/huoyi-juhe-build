@@ -814,7 +814,7 @@ class _SourceManagementPageState extends State<SourceManagementPage> {
     try {
       picked = await pickTextFiles(
         label: '本地源文件',
-        extensions: ['py', 'json', 'html', 'htm', 'js'],
+        extensions: ['py', 'json', 'html', 'htm', 'js', 'xbpq'],
       );
     } catch (e) {
       if (!mounted) return;
