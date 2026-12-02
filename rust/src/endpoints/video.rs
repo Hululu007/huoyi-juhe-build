@@ -404,7 +404,26 @@ async fn fetch_playback_door(
         Door::VideoTab => fetch_video_tab_door(ctx, video_id).await,
     };
     match result {
-        Ok(raw) if !raw.is_empty() => PlaybackDoorOutcome::Body(raw),
+        Ok(raw) if !raw.is_empty() => {
+            // A business rejection is this door declining the request, not
+            // a usable body. Counting it as a door failure lets the ladder
+            // walk the remaining doors; otherwise the first door's refusal
+            // (usually the anonymous one) poisons the whole chain and the
+            // later doors never get a chance (F2). Unparseable bodies keep
+            // the Body path: the caller's parse step stays the one place
+            // that judges them.
+            if let Ok(root) = serde_json::from_slice::<Value>(&raw) {
+                if upstream_response_is_failure(&root) {
+                    log::warn!(
+                        "video {video_id}: playback door {} business rejection: {}",
+                        route.tag(),
+                        body_envelope(&root)
+                    );
+                    return PlaybackDoorOutcome::Failed;
+                }
+            }
+            PlaybackDoorOutcome::Body(raw)
+        }
         Ok(_) => {
             log::warn!(
                 "video {video_id}: playback door {} empty response body",
@@ -986,7 +1005,18 @@ async fn resolve_video_source_until(
     {
         FallbackResolution::Found(url, key) => VideoSourceResolution::Found(url, key),
         FallbackResolution::CodecRejected => VideoSourceResolution::CodecRejected,
-        FallbackResolution::Inconclusive => VideoSourceResolution::Inconclusive,
+        FallbackResolution::Inconclusive => {
+            // An undecided fallback probe must not downgrade a rejection
+            // the direct pass already decided: every tier in the model's
+            // own list being bytevc2 is settled by that list, and a failed
+            // or timed-out probe only means "not confirmed again", never
+            // "maybe playable after all" (F3). Found above still wins.
+            if matches!(direct, VideoSourceResolution::CodecRejected) {
+                VideoSourceResolution::CodecRejected
+            } else {
+                VideoSourceResolution::Inconclusive
+            }
+        }
         FallbackResolution::NotFound => {
             if matches!(direct, VideoSourceResolution::CodecRejected) {
                 VideoSourceResolution::CodecRejected

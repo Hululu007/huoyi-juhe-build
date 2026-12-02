@@ -31,6 +31,7 @@ const _allowedErrorCategories = <String>{
   'missing',
   'service',
   'decoding',
+  'stalledFirstFrame',
   'unsupportedCodec',
   'unknown',
   'empty',
