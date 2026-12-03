@@ -50,10 +50,14 @@ void main() {
       expect(panExtractCid('h_1234abcd00012'), 'h_1234abcd00012');
     });
 
-    test('连写 cid：数字前缀素人系', () {
+    test('连写 cid：数字前缀素人系（S6 起判素人型）', () {
+      // S6 对齐火蚁 amateur 分型：数字前缀的字母段是素人
+      // 厂牌（LUXU）时，连写形与横杠标签形同物，判素人
+      // 型走素人链；cid 钥匙保留（DMM/r18dev 直查用）。
       final id = panIdentify('259luxu0123.mp4');
-      expect(id.kind, PanScrapeKind.cid);
+      expect(id.kind, PanScrapeKind.amateur);
       expect(id.cid, '259luxu0123');
+      expect(id.code, '259LUXU-0123');
     });
 
     test('普通电影：剧名+年份+季集解析', () {

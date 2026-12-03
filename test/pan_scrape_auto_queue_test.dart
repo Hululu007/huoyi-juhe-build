@@ -215,19 +215,25 @@ void main() {
       expect(panIdentify('001HMNF071.mp4').code, 'HMNF-071');
     });
 
-    test('数字开头正厂牌不剥前缀（归 cid 文法、本体不丢）', () {
+    test('数字开头正厂牌不剥前缀（本体不丢，S6 起归素人型）', () {
+      // 原守护点不变：数字段是标签本体、不许当渠道序号
+      // 剥掉（cid 原样保留）。S6 对齐火蚁分型后，这类
+      // MGStage 数字标签（GANA/MIUM 均为素人厂牌）判素
+      // 人型走素人链，不再落 cid 型。
       final gana = panIdentify('200GANA-3068.mp4');
-      expect(gana.kind, PanScrapeKind.cid);
+      expect(gana.kind, PanScrapeKind.amateur);
       expect(gana.cid, '200gana3068'); // 不是 GANA-3068：前缀没被剥
+      expect(gana.code, '200GANA-3068');
       final mium = panIdentify('300MIUM-123.mp4');
-      expect(mium.kind, PanScrapeKind.cid);
+      expect(mium.kind, PanScrapeKind.amateur);
       expect(mium.cid, '300mium123');
     });
 
-    test('259LUXU 连写是 cid 本体、不当番号剥', () {
+    test('259LUXU 连写是标签本体、不当番号剥（S6 起归素人型）', () {
       final identity = panIdentify('259luxu0123.mp4');
-      expect(identity.kind, PanScrapeKind.cid);
+      expect(identity.kind, PanScrapeKind.amateur);
       expect(identity.cid, '259luxu0123');
+      expect(identity.code, '259LUXU-0123');
     });
 
     test('普通番号原样', () {
