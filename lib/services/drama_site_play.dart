@@ -10,7 +10,7 @@ import '../models/playlet_comment.dart';
 import '../models/series_detail.dart';
 import '../models/chapter_media.dart';
 import '../pages/audio_page.dart';
-import '../pages/pics_viewer_page.dart';
+import '../pages/comic_reader_page.dart';
 import '../pages/kernel_player_page.dart';
 import '../pages/reader_page.dart';
 import '../pages/search_page.dart';
@@ -32,6 +32,7 @@ import 'player_preferences.dart';
 import 'reader_history.dart';
 import 'episode_source_cache.dart';
 import 'local_media_proxy.dart';
+import 'media_history_store.dart';
 import 'nonvideo_play.dart';
 import 'shelf_store.dart';
 import 'source_registry.dart';
@@ -632,27 +633,61 @@ Future<void> openDramaSitePlayback(
         if (historyIndex >= 0) saveIndex(historyIndex);
       } catch (_) {}
     case PlayUrlKind.pics:
+      // F2（治 C1）：第三方漫画改开番茄原生 ComicReaderPage，不再用
+      // 简易 PicsViewerPage——条漫/翻页双模式、目录侧栏、章内位置
+      // 记忆（manga 作用域历史）就此对第三方内容生效。数据只走其
+      // 既有 chapterLoader 注入点：pics 图址逐张组 ComicImage，
+      // 站方请求头（防盗链 Referer/UA）经 headers 字段承接，不再
+      // 像简易面那样把头丢光。shelfItem 与原 addToShelf(kind:
+      // 'manga') 构造的条目逐字段一致。
+      // 待裁一项：ComicReaderPage 没有 onSwitchSource 注入点（简易
+      // 面有），页内换源钮无处可挂——补它必须改界面文件，本批按
+      // 界面零改动纪律不先改，单列待裁（报告第二卷 §四）；换源仍
+      // 可从详情页/选集层走。
+      final comicBookId = 'engine:$siteId:$seriesId';
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => PicsViewerPage(
-            seriesTitle: title,
-            episodes: chapters,
+          builder: (_) => ComicReaderPage(
+            bookId: comicBookId,
+            title: title,
+            cover: cover,
+            chapters: chapters,
             startIndex: safeIndex,
-            resolve: (chapter) async =>
-                parsePicsUrls((await resolveAdapted(chapter)).source.url),
-            onIndexChanged: saveIndex,
-            onAddToShelf: () => addToShelf(kind: 'manga'),
-            onSwitchSource: (index) => showEngineSourceSwitch(
-              context,
+            chapterLoader: (chapter) async {
+              final resolved = await resolveAdapted(chapter);
+              return [
+                for (final picUrl in parsePicsUrls(resolved.source.url))
+                  ComicImage(url: picUrl, headers: resolved.source.headers),
+              ];
+            },
+            shelfItem: MediaItem(
+              id: comicBookId,
               title: title,
-              currentIndex: index,
-              currentSiteId: siteId,
-              types: {ContentType.comic, ContentType.mixed},
+              cover: cover,
+              author: '',
+              badge: siteId.startsWith('localdb:') ? '本地库' : '',
+              ep: '',
+              kind: 'manga',
+              source: 'engine:$siteId',
+              seriesId: seriesId,
             ),
           ),
         ),
       );
+      // 与小说分支同款：退出后把原生面历史（manga 作用域）里的
+      // 章节位置回写 EngineReadingStore，书架「继续阅读」入口算
+      // startIndex 的账不断（旧简易面靠 onIndexChanged 写同一本账）。
+      try {
+        final saved = await ReaderHistory(
+          scopedHistoryStore(LibraryStore.instance, 'manga'),
+        ).load(comicBookId);
+        final chapterId = saved?['chapterId']?.toString();
+        final historyIndex = chapterId == null
+            ? -1
+            : chapters.indexWhere((c) => c.itemId == chapterId);
+        if (historyIndex >= 0) saveIndex(historyIndex);
+      } catch (_) {}
     case PlayUrlKind.audio:
       // F1（治 A2）：第三方听书改开番茄原生 AudioPage，不再用简易
       // ListenModePage——定时关闭/倍速/秒级续听由原生面接管，退出
