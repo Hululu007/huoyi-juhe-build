@@ -20,11 +20,18 @@ class PanScrapeCacheRecord {
     this.fileName = '',
     this.folderId = '',
     this.folderPath = '',
+    this.categoryId = '',
   });
 
   final int atMs;
   final String identityKey;
   final PanScrapedMeta? meta;
+
+  /// 刮削当次判定的归档分类 id（S6 新增）：代次失效判
+  /// 「无证据默认电视剧」要用它（见
+  /// [panApplyScrapeInvalidation]）。老记录无此字段为空
+  /// 串，失效判定对空分类一律保守保留。
+  final String categoryId;
 
   /// 原始文件名（2026-11-30 镜像批件①）：海报墙点卡直达
   /// 靠它给引擎种条目（引擎详情/播放只认文件名重建的条
@@ -59,6 +66,7 @@ class PanScrapeCacheRecord {
         fileName: fileName,
         folderId: folderId,
         folderPath: folderPath,
+        categoryId: this.categoryId,
       );
 
   PanScrapeCacheRecord withLocation(String folderId, String folderPath) =>
@@ -70,6 +78,7 @@ class PanScrapeCacheRecord {
         fileName: fileName,
         folderId: folderId,
         folderPath: folderPath,
+        categoryId: categoryId,
       );
 
   Map<String, dynamic> toJson() => {
@@ -80,6 +89,7 @@ class PanScrapeCacheRecord {
     if (fileName.isNotEmpty) 'fn': fileName,
     if (folderId.isNotEmpty) 'fid': folderId,
     if (folderPath.isNotEmpty) 'fpath': folderPath,
+    if (categoryId.isNotEmpty) 'cat': categoryId,
   };
 
   factory PanScrapeCacheRecord.fromJson(Map<String, dynamic> json) {
@@ -94,8 +104,182 @@ class PanScrapeCacheRecord {
       fileName: json['fn']?.toString() ?? '',
       folderId: json['fid']?.toString() ?? '',
       folderPath: json['fpath']?.toString() ?? '',
+      categoryId: json['cat']?.toString() ?? '',
     );
   }
+}
+
+/// 刮削缓存当前代次（S6，对齐火蚁 scrape_store 的代次制
+/// 度）：落盘信封带 generation。刮削口径大改（分类误判修
+/// 复等）时递增——老代次（含无信封的旧格式，视为代次 0）
+/// 加载时按误判类别失效（见 [panApplyScrapeInvalidation]）：
+/// 只清刮错的，刮好的成人记录逐字保留，不许因代次切换
+/// 整体清库（火蚁 2026-12-01 定版，本壳同口径）。
+const int panScrapeCacheGeneration = 1;
+
+/// 容器/分类夹名：这类文件夹是拿来装东西的分类容器、不
+/// 是作品本身——夹名恰好是分类词/归档分类名/广告集中夹
+/// 名时判容器（对齐火蚁 containerFolderNames，按本壳分
+/// 类名单适配）。命中即不出作品记录。
+const Set<String> panScrapeContainerFolderNames = {
+  '全部',
+  '未识别',
+  '高清有码',
+  '高清无码',
+  '有码',
+  '无码',
+  '国产',
+  '国产成人',
+  '欧美',
+  '素人',
+  '自拍',
+  'FC2',
+  '电影',
+  '电视剧',
+  '动漫',
+  '动画',
+  '综艺',
+  '纪录片',
+  '广告',
+  '广告·未识别',
+  '媒体库',
+};
+
+bool panIsContainerFolderName(String rawName) {
+  final name = rawName
+      .trim()
+      .replaceAll(RegExp(r'[\[\]【】()（）]'), '')
+      .trim();
+  if (name.isEmpty) return false;
+  return panScrapeContainerFolderNames.contains(name);
+}
+
+/// 一次按误判类别失效的结果计数。
+class PanScrapeInvalidationResult {
+  const PanScrapeInvalidationResult({
+    this.kept = 0,
+    this.deletedPseudoWorks = 0,
+    this.deletedDefaultTv = 0,
+    this.fieldCleansed = 0,
+  });
+
+  final int kept;
+  final int deletedPseudoWorks;
+  final int deletedDefaultTv;
+  final int fieldCleansed;
+
+  int get deleted => deletedPseudoWorks + deletedDefaultTv;
+}
+
+String _panTitleKeyForMatch(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '');
+
+/// 标题对账（代次失效的年份清洗用）：候选标题与文件名归
+/// 一钥匙互含才算对得上（口径对齐火蚁 scrapeTitleMatches）。
+bool _panTitleMatchesKey(String title, String normalizedKey) {
+  final candidate = _panTitleKeyForMatch(title);
+  if (candidate.isEmpty || normalizedKey.length < 2) return false;
+  return candidate.contains(normalizedKey) ||
+      normalizedKey.contains(candidate);
+}
+
+/// 按误判类别失效（纯函数，代次切换时对老代次记录跑一
+/// 次；判定对齐火蚁 applyScrapeInvalidation，按本壳记录
+/// 形态适配）：
+/// 1. 文件名命中容器夹名的记录＝伪作品，直接删；
+/// 2. 成人记录（稳定钥匙 code:/cid: 前缀——番号正路与国
+///    产/素人/自拍等关键词＋站点证据自洽的）逐字保留；
+/// 3. film 记录里分类落「电视剧」但稳定钥匙里没有季号
+///    证据的＝无证据默认电视剧，删记录待重刮（分类字段
+///    缺失的老记录判不了，保守保留）；
+/// 4. film 记录元数据标题与文件名对不上（错配落账）且带
+///    裸年份的，只清年份（releaseDate 是裸年份时清空）
+///    并标过期（atMs 归零，下轮按新规重取），本体保留。
+/// 其余记录（负缓存、电影、动漫、有季号证据的电视剧等）
+/// 原样保留。
+(Map<String, PanScrapeCacheRecord>, PanScrapeInvalidationResult)
+panApplyScrapeInvalidation(Map<String, PanScrapeCacheRecord> input) {
+  final out = <String, PanScrapeCacheRecord>{};
+  var kept = 0;
+  var pseudo = 0;
+  var defaultTv = 0;
+  var cleansed = 0;
+  final bareYear = RegExp(r'^(?:19|20)\d{2}$');
+  for (final entry in input.entries) {
+    final record = entry.value;
+    if (record.fileName.isNotEmpty &&
+        panIsContainerFolderName(record.fileName)) {
+      pseudo++;
+      continue;
+    }
+    final key = record.identityKey;
+    if (key.startsWith('code:') || key.startsWith('cid:')) {
+      out[entry.key] = record;
+      kept++;
+      continue;
+    }
+    if (key.startsWith('film:')) {
+      // film 稳定钥匙：film:<归一剧名>|<年份>|<季>。
+      final segments = key.substring(5).split('|');
+      final season = segments.length >= 3 ? segments[2] : '';
+      if (record.categoryId == 'tv' && season.isEmpty) {
+        defaultTv++;
+        continue;
+      }
+      final meta = record.meta;
+      if (meta != null &&
+          meta.title.isNotEmpty &&
+          bareYear.hasMatch(meta.releaseDate.trim()) &&
+          segments.isNotEmpty &&
+          !_panTitleMatchesKey(meta.title, segments[0])) {
+        out[entry.key] = PanScrapeCacheRecord(
+          atMs: 0,
+          identityKey: record.identityKey,
+          meta: PanScrapedMeta(
+            title: meta.title,
+            originalTitle: meta.originalTitle,
+            cover: meta.cover,
+            poster: meta.poster,
+            coverNoWatermark: meta.coverNoWatermark,
+            stills: meta.stills,
+            overview: meta.overview,
+            actresses: meta.actresses,
+            actressAvatars: meta.actressAvatars,
+            rating: meta.rating,
+            releaseDate: '',
+            series: meta.series,
+            maker: meta.maker,
+            director: meta.director,
+            durationMinutes: meta.durationMinutes,
+            code: meta.code,
+            tmdbId: meta.tmdbId,
+            sourceSite: meta.sourceSite,
+            fieldSources: meta.fieldSources,
+          ),
+          archivedCategory: record.archivedCategory,
+          fileName: record.fileName,
+          folderId: record.folderId,
+          folderPath: record.folderPath,
+          categoryId: record.categoryId,
+        );
+        cleansed++;
+        kept++;
+        continue;
+      }
+    }
+    out[entry.key] = record;
+    kept++;
+  }
+  return (
+    out,
+    PanScrapeInvalidationResult(
+      kept: kept,
+      deletedPseudoWorks: pseudo,
+      deletedDefaultTv: defaultTv,
+      fieldCleansed: cleansed,
+    ),
+  );
 }
 
 /// 缓存存取（可整体注入内存实现供测试）。
@@ -109,11 +293,14 @@ abstract class PanScrapeCache {
 
   /// 写一条记录。[fileName] 是原始文件名（海报墙直达种子
   /// 用）；为空时保留旧记录已有的文件名，不冲掉。
+  /// [categoryId] 是当次判定分类（代次失效判定用）；为空
+  /// 时同钥匙旧记录的分类保留。
   Future<void> put(
     String itemKey,
     String identityKey,
     PanScrapedMeta? meta, {
     String fileName = '',
+    String categoryId = '',
   });
 
   /// 给条目打归档标记（记录不存在时不动）。同一条目重复
@@ -157,6 +344,11 @@ class PanScrapePrefsCache implements PanScrapeCache {
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return;
+      // 代次校验：无 generation 键的旧信封视为代次 0；代
+      // 次低于当前时先全量读入、再按误判类别失效（刮好
+      // 的成人记录保留），失效后以当前代次信封落盘，升
+      // 级只发生一次。代次不低于当前的原样读入。
+      final storedGeneration = (decoded['generation'] as num?)?.toInt() ?? 0;
       final items = decoded['items'];
       if (items is Map) {
         for (final entry in items.entries) {
@@ -170,6 +362,16 @@ class PanScrapePrefsCache implements PanScrapeCache {
           }
         }
       }
+      if (storedGeneration < panScrapeCacheGeneration) {
+        final (survivors, _) = panApplyScrapeInvalidation(_items!);
+        _items = survivors;
+        _identityIndex = {
+          for (final entry in survivors.entries)
+            if (entry.value.identityKey.isNotEmpty)
+              entry.value.identityKey: entry.key,
+        };
+        await _persist();
+      }
     } catch (_) {
       _items = {};
       _identityIndex = {};
@@ -182,6 +384,7 @@ class PanScrapePrefsCache implements PanScrapeCache {
       await prefs.setString(
         storageKey,
         jsonEncode({
+          'generation': panScrapeCacheGeneration,
           'items': {
             for (final entry in _items!.entries)
               entry.key: entry.value.toJson(),
@@ -219,6 +422,7 @@ class PanScrapePrefsCache implements PanScrapeCache {
     String identityKey,
     PanScrapedMeta? meta, {
     String fileName = '',
+    String categoryId = '',
   }) async {
     await _ensureLoaded();
     final previous = _items![itemKey];
@@ -241,6 +445,13 @@ class PanScrapePrefsCache implements PanScrapeCache {
       folderPath: previous != null && previous.identityKey == identityKey
           ? previous.folderPath
           : '',
+      // 分类记账同口径：本次给了就用本次的，没给且钥匙
+      // 没变保留旧分类（代次失效判定靠它）。
+      categoryId: categoryId.isNotEmpty
+          ? categoryId
+          : (previous != null && previous.identityKey == identityKey
+                ? previous.categoryId
+                : ''),
     );
     if (identityKey.isNotEmpty) _identityIndex![identityKey] = itemKey;
     while (_items!.length > maxEntries) {
@@ -319,6 +530,7 @@ class PanScrapeMemoryCache implements PanScrapeCache {
     String identityKey,
     PanScrapedMeta? meta, {
     String fileName = '',
+    String categoryId = '',
   }) async {
     final previous = _items[itemKey];
     _items[itemKey] = PanScrapeCacheRecord(
@@ -336,6 +548,13 @@ class PanScrapeMemoryCache implements PanScrapeCache {
       folderPath: previous != null && previous.identityKey == identityKey
           ? previous.folderPath
           : '',
+      // 分类记账同口径：本次给了就用本次的，没给且钥匙
+      // 没变保留旧分类（代次失效判定靠它）。
+      categoryId: categoryId.isNotEmpty
+          ? categoryId
+          : (previous != null && previous.identityKey == identityKey
+                ? previous.categoryId
+                : ''),
     );
     if (identityKey.isNotEmpty) _identityIndex[identityKey] = itemKey;
   }
