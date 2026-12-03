@@ -37,6 +37,11 @@ extension _ComicReaderBuild on _ComicReaderPageState {
                   onTogglePagedMode: _togglePagedMode,
                   onReload: _reloadChapter,
                   onDirectory: _showDirectory,
+                  // 补项：页内换源钮（与 ReaderPage 同款注入点）。未传回调时
+                  // 工具栏不挂钮，详情页直开等入口沿用旧态。
+                  onSwitchSource: widget.onSwitchSource == null
+                      ? null
+                      : () => widget.onSwitchSource!(_chapterIndex),
                   shelfAction: ValueListenableBuilder<int>(
                     valueListenable: ShelfStore.instance.listenable,
                     builder: (context, _, _) {

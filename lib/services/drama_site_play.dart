@@ -8,14 +8,16 @@ import '../cloud_drive/cloud_drive_factory.dart';
 import '../models/media_item.dart';
 import '../models/playlet_comment.dart';
 import '../models/series_detail.dart';
-import '../pages/listen_mode_page.dart';
-import '../pages/pics_viewer_page.dart';
+import '../models/chapter_media.dart';
+import '../pages/audio_page.dart';
+import '../pages/comic_reader_page.dart';
 import '../pages/kernel_player_page.dart';
 import '../pages/reader_page.dart';
 import '../pages/search_page.dart';
 import '../pages/series_detail_page.dart';
 import '../pages/site_browse_page.dart';
 import '../widgets/adult_entry_gate.dart';
+import 'audio_history.dart';
 import 'cultivation.dart';
 import 'drama_playback.dart';
 import 'drama_site_content.dart';
@@ -30,6 +32,7 @@ import 'player_preferences.dart';
 import 'reader_history.dart';
 import 'episode_source_cache.dart';
 import 'local_media_proxy.dart';
+import 'media_history_store.dart';
 import 'nonvideo_play.dart';
 import 'shelf_store.dart';
 import 'source_registry.dart';
@@ -517,9 +520,40 @@ Future<void> openDramaSitePlayback(
     );
   }
 
+  // F3 兜底分流接线：形态判成 video 时按登记类型改判（纯函数
+  // adaptPlayKindForEntry 在 nonvideo_play.dart）。只在出口做——
+  // DramaPlaySourceCache 里仍存原始地址，逐章重走同口径；核心站/
+  // 未登记站 entry 为空、registeredType 为 null，行为与改前一致。
+  final registeredType = registeredPlayTypeFor(entry?.contentType);
+  Future<({PlayUrlKind kind, DramaPlaySource source})> resolveAdapted(
+    Chapter chapter,
+  ) async {
+    final source = await resolveSource(chapter);
+    final adapted = adaptPlayKindForEntry(
+      source.url,
+      registeredType: registeredType,
+      chapterTitle: chapter.title,
+    );
+    if (adapted.url == source.url) return (kind: adapted.kind, source: source);
+    return (
+      kind: adapted.kind,
+      source: DramaPlaySource(
+        url: adapted.url,
+        keyHex: source.keyHex,
+        headers: source.headers,
+        variants: source.variants,
+        forceMpv: source.forceMpv,
+        originalUrl: source.originalUrl,
+      ),
+    );
+  }
+
   DramaPlaySource first;
+  PlayUrlKind firstKind;
   try {
-    first = await resolveSource(chapters[safeIndex]);
+    final resolvedFirst = await resolveAdapted(chapters[safeIndex]);
+    first = resolvedFirst.source;
+    firstKind = resolvedFirst.kind;
   } catch (error) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -531,7 +565,7 @@ Future<void> openDramaSitePlayback(
     return;
   }
   if (!context.mounted) return;
-  switch (classifyPlayUrl(first.url)) {
+  switch (firstKind) {
     case PlayUrlKind.novel:
       final engineBookId = 'engine:$siteId:$seriesId';
       var readerStart = safeIndex;
@@ -560,8 +594,9 @@ Future<void> openDramaSitePlayback(
             chapters: chapters,
             startIndex: readerStart,
             localOnly: true,
-            chapterLoader: (chapter) async =>
-                parseNovelPayload((await resolveSource(chapter)).url).content,
+            chapterLoader: (chapter) async => parseNovelPayload(
+              (await resolveAdapted(chapter)).source.url,
+            ).content,
             shelfItem: MediaItem(
               id: engineBookId,
               title: title,
@@ -598,17 +633,29 @@ Future<void> openDramaSitePlayback(
         if (historyIndex >= 0) saveIndex(historyIndex);
       } catch (_) {}
     case PlayUrlKind.pics:
+      // F2（治 C1）：第三方漫画改开番茄原生 ComicReaderPage，不再用
+      // 简易 PicsViewerPage——条漫/翻页双模式、目录侧栏、章内位置
+      // 记忆（manga 作用域历史）就此对第三方内容生效。数据只走其
+      // 既有 chapterLoader 注入点：pics 图址逐张组 ComicImage，
+      // 站方请求头（防盗链 Referer/UA）经 headers 字段承接，不再
+      // 像简易面那样把头丢光。shelfItem 与原 addToShelf(kind:
+      // 'manga') 构造的条目逐字段一致。
+      // 补项（主聊 2026-12-03 13:50 裁决「补」）：ComicReaderPage 已加
+      // onSwitchSource 注入点（与小说分支 ReaderPage 同款），页内换源
+      // 钮挂回——点开同一套引擎换源面（漫画取 {comic, mixed}，与详
+      // 情页 manga 口径一致），选站后 openDramaSitePlayback 另开一
+      // 页（与小说分支同行为）；区级当前源（comic_zone_site_id）
+      // 仍由首页头像站点网格管，不另立键。
+      final comicBookId = 'engine:$siteId:$seriesId';
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => PicsViewerPage(
-            seriesTitle: title,
-            episodes: chapters,
+          builder: (_) => ComicReaderPage(
+            bookId: comicBookId,
+            title: title,
+            cover: cover,
+            chapters: chapters,
             startIndex: safeIndex,
-            resolve: (chapter) async =>
-                parsePicsUrls((await resolveSource(chapter)).url),
-            onIndexChanged: saveIndex,
-            onAddToShelf: () => addToShelf(kind: 'manga'),
             onSwitchSource: (index) => showEngineSourceSwitch(
               context,
               title: title,
@@ -616,26 +663,99 @@ Future<void> openDramaSitePlayback(
               currentSiteId: siteId,
               types: {ContentType.comic, ContentType.mixed},
             ),
+            chapterLoader: (chapter) async {
+              final resolved = await resolveAdapted(chapter);
+              return [
+                for (final picUrl in parsePicsUrls(resolved.source.url))
+                  ComicImage(url: picUrl, headers: resolved.source.headers),
+              ];
+            },
+            shelfItem: MediaItem(
+              id: comicBookId,
+              title: title,
+              cover: cover,
+              author: '',
+              badge: siteId.startsWith('localdb:') ? '本地库' : '',
+              ep: '',
+              kind: 'manga',
+              source: 'engine:$siteId',
+              seriesId: seriesId,
+            ),
           ),
         ),
       );
+      // 与小说分支同款：退出后把原生面历史（manga 作用域）里的
+      // 章节位置回写 EngineReadingStore，书架「继续阅读」入口算
+      // startIndex 的账不断（旧简易面靠 onIndexChanged 写同一本账）。
+      try {
+        final saved = await ReaderHistory(
+          scopedHistoryStore(LibraryStore.instance, 'manga'),
+        ).load(comicBookId);
+        final chapterId = saved?['chapterId']?.toString();
+        final historyIndex = chapterId == null
+            ? -1
+            : chapters.indexWhere((c) => c.itemId == chapterId);
+        if (historyIndex >= 0) saveIndex(historyIndex);
+      } catch (_) {}
     case PlayUrlKind.audio:
+      // F1（治 A2）：第三方听书改开番茄原生 AudioPage，不再用简易
+      // ListenModePage——定时关闭/倍速/秒级续听由原生面接管，退出
+      // 回传被丢弃、听到第几集都不落账的断链就此接上。数据只走
+      // AudioPage 既有注入点：sourceLoader 喂 EpisodeSource→
+      // AudioSource（itemId 对章节 itemId、keyHex 透传；第三方源
+      // 无音色数据，toneId 不编造、页面恒默认音色）。
+      final audioBookId = 'engine:$siteId:$seriesId';
+      var audioStart = safeIndex;
+      try {
+        final saved = await AudioHistory(
+          LibraryStore.instance,
+        ).load(audioBookId);
+        final resume = resumeAudioChapterIndex(saved, chapters);
+        if (resume != null && resume > audioStart) audioStart = resume;
+      } catch (_) {}
+      if (!context.mounted) return;
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => ListenModePage(
-            seriesTitle: title,
-            coverUrl: cover,
-            episodes: chapters,
-            initialIndex: safeIndex,
-            onAddToShelf: () => addToShelf(kind: shelfKind('audio')),
-            resolveSource: (chapter) async {
-              final source = await resolveSource(chapter);
-              return EpisodeSource(source.url, source.keyHex);
+          builder: (_) => AudioPage(
+            bookId: audioBookId,
+            title: title,
+            cover: cover,
+            chapters: chapters,
+            startIndex: audioStart,
+            sourceLoader: (itemId, {toneId}) async {
+              final index = chapters.indexWhere((c) => c.itemId == itemId);
+              if (index < 0) throw StateError('本集音频暂不可用');
+              final source = await resolveSource(chapters[index]);
+              return AudioSource(
+                itemId: itemId,
+                url: source.url,
+                keyHex: source.keyHex,
+              );
             },
+            // F1 前置核查（第二卷报告 §二）：AudioPage 未注入的默认
+            // 加载器里，装饰/字幕/时间轴/摘要/展开正文在注入
+            // sourceLoader 后都按页面自身约定回空、不联网；只有音色
+            // 一路仍会拿 bookId 问番茄接口（软失败兜底默认音色，但
+            // 起播要等它、最坏拖 8 秒超时）——第三方源本就无音色
+            // 数据，显式回默认音色把这一路也堵掉。版本目录
+            // （directoryLoader）只被版本切换用、入口数据来自装饰
+            // （已回空），引擎书无版本可切、不可达，不注入。
+            voicesLoader: () async => defaultAudioVoices,
           ),
         ),
       );
+      // 与小说分支同款：退出后把原生面历史里的章节位置回写
+      // EngineReadingStore——书架「继续阅读」入口对 engine 条目统一
+      // 读这本账算 startIndex，旧简易面从不写、原生面写的是自己
+      // 的 AudioHistory，不回写书架续听就断。
+      try {
+        final saved = await AudioHistory(
+          LibraryStore.instance,
+        ).load(audioBookId);
+        final resume = resumeAudioChapterIndex(saved, chapters);
+        if (resume != null) saveIndex(resume);
+      } catch (_) {}
     case PlayUrlKind.video:
       // 镜像批件③：首集源带 forceMpv（网盘光盘镜像/ISO/VOB）时
       // 强制 MPV 起播；只有真改道（用户所选核不是 MPV）才出声
@@ -682,6 +802,23 @@ Future<void> openDramaSitePlayback(
           ),
         ),
       );
+  }
+}
+
+/// 登记内容类型 → F3 兜底分流的登记形态：只有阅读三区参与兜底，
+/// video/mixed/未登记一律 null（行为零变化）；music 与书架口径
+/// 一致按音频算（[engineShelfKindFor] 同口径）。
+RegisteredPlayType? registeredPlayTypeFor(ContentType? type) {
+  switch (type) {
+    case ContentType.novel:
+      return RegisteredPlayType.novel;
+    case ContentType.comic:
+      return RegisteredPlayType.comic;
+    case ContentType.audio:
+    case ContentType.music:
+      return RegisteredPlayType.audio;
+    default:
+      return null;
   }
 }
 
