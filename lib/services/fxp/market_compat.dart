@@ -53,6 +53,33 @@ String fxpKindOfPluginId(String pluginId) {
 /// type 一刀放行。
 const Set<String> kDsGamePackIds = {'nes-games', 'j2me-games'};
 
+/// 条目归属段判定（变身包市场段 S4，纯函数）：共享索引同址，
+/// 变身包激活时市场按包清单市场段的归属段呈现条目——判定只看
+/// 条目的格式/归属字段，与兼容判定同源，不另立名单：
+/// - 火蚁段 `huoyi`：只列 .exe 插件仓口径的条目。与火蚁自家
+///   exe_plugin_repo 对同一索引的取舍逐字一致（分发只用 .exe：
+///   format=fxp1 或 url 以 .exe 结尾；声明了其它形态的不进
+///   列表）。DS 原生条目（带 type）是鸿蒙（DS）那家的货，不进
+///   火蚁段；.idjplugin 文本包在火蚁侧走它自己的 idj 索引
+///   （不同址），也不进本段。
+/// - 其余段（含内置段 `hongmeng`、空段与未登记段）：全量呈现
+///   ——本壳市场现行形态就是两家同架、靠兼容点区分；未登记的
+///   段名不把货架清空（认不出段时退回现行形态，不装作没货）。
+bool marketEntryInSection({
+  required String format,
+  required String url,
+  required String entryType,
+  required String section,
+}) {
+  switch (section.trim()) {
+    case 'huoyi':
+      if (entryType.isNotEmpty) return false;
+      return format == 'fxp1' || url.endsWith('.exe');
+    default:
+      return true;
+  }
+}
+
 /// 条目兼容判定（纯函数）：入参是条目的格式/归属字段（见
 /// MarketPluginEntry），不读条目名、不维护名单（DS-3 的两条游戏
 /// 包按 pluginId 逐条圈定，是施工书定版的例外）。

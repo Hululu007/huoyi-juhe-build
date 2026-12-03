@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../fxp/plugin_market_store.dart';
 import 'core_gateway.dart';
 import 'huoyi_pack.dart';
 import 'transform_icon_switcher.dart';
@@ -30,11 +31,16 @@ class TransformRuntime {
   /// 生产装配：四件同源组装。
   factory TransformRuntime.production() {
     final store = TransformSettingsStore();
+    final marketBinding = TransformMarketBinding();
+    // 市场分账/归属段接线（S4）：把管理器用的同一份市场绑定
+    // 注入市场存储层——市场读哪本已装账、列哪个归属段、拉哪个
+    // 索引都以这份绑定为准，与管理器共用一份、不许两处各记。
+    PluginMarketStore.boundMarketBinding = marketBinding;
     return TransformRuntime._(
       TransformManager(
         coreGateway: LocalTransformCoreGateway(),
         settingsStore: store,
-        marketBinding: TransformMarketBinding(),
+        marketBinding: marketBinding,
         iconSwitcher: MethodChannelTransformIconSwitcher(),
         knownPacks: [builtinPackManifest, huoyiPackManifest],
       ),
