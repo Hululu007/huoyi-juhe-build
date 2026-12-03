@@ -25,6 +25,7 @@ import 'actress_json_fallback.dart' show normalizeActressJsonName;
 import 'missav_categories.dart';
 import 'mounted_library.dart';
 import 'mounted_library_detail_page.dart';
+import 'mounted_library_home_page.dart';
 import 'javdb_api.dart';
 import 'javdb_view.dart';
 import 'whos_fallback.dart';
@@ -1549,8 +1550,10 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   }
 
   /// 快捷入口行（2026-11-26 照 AvPlay 首页入口排的摆法）：
-  /// 圆角方块（魔蚁卡片装饰）里图标在上、文字在下，一排四个：
-  /// 全部 / 女优 / 排行榜 / 收藏。AvPlay 那排第四个是「磁力」，
+  /// 圆角方块（魔蚁卡片装饰）里图标在上、文字在下，一排五个：
+  /// 全部 / 女优 / 排行榜 / 本地数据库 / 收藏（「本地数据库」
+  /// 2026-12-04 与凡人同形态补齐：用户点名的「排行榜旁边那
+  /// 个本地数据库」，点开进独立本地数据库页）。AvPlay 那排第四个是「磁力」，
   /// 我们没有磁力功能，不编——换成排行榜（与女优页签内工具栏
   /// 奖杯钮打开的是同一个页）；「全部」回首页最新上架。
   /// 2026-11-29 再缩小一档（用户令「框框还要缩小」）：内边
@@ -1716,7 +1719,8 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   /// 本地数据库（2026-12-03 用户令）：排行版旁边那颗入口——打开
   /// 本机库页，女优主库状态 + 所有挂载的 .db 都列在里面（点开
   /// 按分类浏览、能播）。挂载与导入仍在数据库管理页里做，本页
-  /// 只读呈现 + 直达入口。
+  /// 只读呈现 + 直达入口。挂载打开档案（免重载）走同一本
+  /// MountedLibraryStore 账，本页同样受益。
   void _openLocalDb() {
     Navigator.push<void>(
       context,
