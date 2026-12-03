@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'actress_generic_db.dart';
 import 'missav_categories.dart';
+import 'mounted_open_profile.dart';
 import 'actress_models.dart';
 import 'actress_mytv_bind.dart';
 import 'actress_working_db.dart';
@@ -782,12 +783,36 @@ class MountedLibraryReader {
     this._db,
     this._mapping,
     this._useRowId, {
-    List<GenericDbRelation> relations = const [],
-  }) : _relations = relations;
+    this._relations = const [],
+    this._filePath = '',
+    MountedOpenProfileStore? profileStore,
+    this._stampSizeBytes,
+    this._stampMtimeMs,
+    this._cachedCategories,
+    this._cachedTotalCount,
+    this.profileBacked = false,
+  }) : _profileStore = profileStore ?? MountedOpenProfileStore.instance;
 
   final Database _db;
   final GenericDbTableMapping _mapping;
   final bool _useRowId;
+
+  /// 本次打开是否走了打开档案直连（没探结构）：测试与诊断
+  /// 用，页面不读它。
+  final bool profileBacked;
+
+  /// 打开档案接续用的文件路径/存储/文件戳：探结构开的库靠
+  /// 它们把打开成果回写档案，档案开的库靠它们续写成果。
+  /// 戳没取到（stat 失败）时不落档案，下次照旧探一次。
+  final String _filePath;
+  final MountedOpenProfileStore _profileStore;
+  final int? _stampSizeBytes;
+  final int? _stampMtimeMs;
+
+  /// 分类/总数缓存：来自档案（打开时带入）或本次现算（算完
+  /// 回写档案）。null＝还没数过，不许拿空表冒充数过。
+  List<({String name, int count})>? _cachedCategories;
+  int? _cachedTotalCount;
 
   /// 跨表关联（分类器给出）：作品表自己没有播放地址列时
   /// （瘦身库就是这样——地址在 video_play_urls 副表里），
@@ -840,10 +865,32 @@ class MountedLibraryReader {
     return facets.isEmpty ? null : facets.first;
   }
 
-  static Future<MountedOpenResult> open(String filePath) async {
+  /// 打开一份挂载库（免重载判定，与凡人侧同设计，见
+  /// [MountedOpenProfile] 类注释）：
+  /// 1. 文件不在 → 清该库档案，回「找不到了」、回未打开态；
+  /// 2. 开库＋健全性查询失败 → 清档案，回「不是能读的数据库」；
+  /// 3. 档案在且文件戳（大小＋修改时间）全对上 → 按档案映射
+  ///    直连：不跑探结构，分类/总数有缓存直接用；
+  /// 4. 没档案或戳对不上 → 全量探结构，探成先落一份基础档案
+  ///    （映射＋戳，成果留空），成果现算时回写补全。
+  static Future<MountedOpenResult> open(
+    String filePath, {
+    MountedOpenProfileStore? profileStore,
+  }) async {
+    final store = profileStore ?? MountedOpenProfileStore.instance;
     final file = File(filePath);
     if (!file.existsSync()) {
+      await store.remove(filePath);
       return MountedOpenResult.failed('挂载的数据库文件找不到了：${p.basename(filePath)}');
+    }
+    int? stampSizeBytes;
+    int? stampMtimeMs;
+    try {
+      final stat = file.statSync();
+      stampSizeBytes = stat.size;
+      stampMtimeMs = stat.modified.millisecondsSinceEpoch;
+    } catch (_) {
+      // 戳取不到：照旧探结构开库，只是不落档案。
     }
     Database? db;
     try {
@@ -857,13 +904,39 @@ class MountedLibraryReader {
       await db.rawQuery('SELECT COUNT(*) FROM sqlite_master');
     } catch (_) {
       await db?.close();
+      await store.remove(filePath);
       return MountedOpenResult.failed('这个文件不是能读的数据库（.db）文件');
+    }
+    final profile = await store.read(filePath);
+    if (profile != null &&
+        stampSizeBytes != null &&
+        stampMtimeMs != null &&
+        profile.stampMatches(
+          sizeBytes: stampSizeBytes,
+          mtimeMs: stampMtimeMs,
+        )) {
+      return MountedOpenResult.ok(
+        MountedLibraryReader._(
+          db,
+          profile.mapping,
+          profile.useRowId,
+          relations: profile.relations,
+          filePath: filePath,
+          profileStore: store,
+          stampSizeBytes: stampSizeBytes,
+          stampMtimeMs: stampMtimeMs,
+          cachedCategories: profile.categories,
+          cachedTotalCount: profile.totalCount,
+          profileBacked: true,
+        ),
+      );
     }
     try {
       final schema = await probeGenericDbSchema(db);
       final works = schema.worksTable;
       if (works == null) {
         await db.close();
+        await store.remove(filePath);
         return MountedOpenResult.failed(
           '这个数据库里没找到能认的视频列表：要有「标题」和「播放链接」'
           '两类字段的表才行',
@@ -879,17 +952,48 @@ class MountedLibraryReader {
           useRowId = false;
         }
       }
-      return MountedOpenResult.ok(
-        MountedLibraryReader._(
-          db,
-          works,
-          useRowId,
-          relations: schema.relations,
-        ),
+      final reader = MountedLibraryReader._(
+        db,
+        works,
+        useRowId,
+        relations: schema.relations,
+        filePath: filePath,
+        profileStore: store,
+        stampSizeBytes: stampSizeBytes,
+        stampMtimeMs: stampMtimeMs,
       );
+      // 先落基础档案（映射＋戳，分类/总数留空待现算回写）：
+      // 本次会话中途退出，下次打开也不用再探结构。
+      await reader._persistResults();
+      return MountedOpenResult.ok(reader);
     } catch (_) {
       await db.close();
       return MountedOpenResult.failed('这个数据库读不出来，可能已经损坏');
+    }
+  }
+
+  /// 把当前映射与已算出的打开成果回写档案（戳缺失时不写）。
+  /// 失败吞错：档案落不下不挡浏览，下次打开再探一次。
+  Future<void> _persistResults() async {
+    final size = _stampSizeBytes;
+    final mtime = _stampMtimeMs;
+    if (size == null || mtime == null || _filePath.isEmpty) return;
+    try {
+      await _profileStore.save(
+        MountedOpenProfile(
+          path: _filePath,
+          sizeBytes: size,
+          mtimeMs: mtime,
+          mapping: _mapping,
+          relations: _relations,
+          useRowId: _useRowId,
+          categories: _cachedCategories,
+          totalCount: _cachedTotalCount,
+          savedAtMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    } catch (_) {
+      // 存储层已吞错，这里再兜一层保打开链不受影响。
     }
   }
 
@@ -901,17 +1005,25 @@ class MountedLibraryReader {
   }
 
   /// 分类清单（distinct 值＋计数，计数倒序）：没有分类列
-  /// 回空（页面只有「全部」）。
+  /// 回空（页面只有「全部」）。档案/本会话已数过直接回缓存
+  /// （零 GROUP BY），现算出的回写档案补全。
   Future<List<({String name, int count})>> categories() async {
+    final cached = _cachedCategories;
+    if (cached != null) return cached;
     final column = _categoryColumn;
-    if (column == null) return const [];
+    if (column == null) {
+      // 没分类列＝数过且没分类：落缓存与档案，下次不再白跑。
+      _cachedCategories = const [];
+      await _persistResults();
+      return const [];
+    }
     try {
       final rows = await _db.rawQuery(
         'SELECT COALESCE(${_quoteIdent(column)}, \'\') AS name, '
         'COUNT(*) AS c FROM ${_quoteIdent(_mapping.table)} '
         'GROUP BY 1 ORDER BY c DESC LIMIT 300',
       );
-      return [
+      final result = [
         for (final row in rows)
           if ((row['name']?.toString() ?? '').trim().isNotEmpty)
             (
@@ -919,12 +1031,23 @@ class MountedLibraryReader {
               count: (row['c'] as num?)?.toInt() ?? 0,
             ),
       ];
+      _cachedCategories = result;
+      await _persistResults();
+      return result;
     } catch (_) {
+      // 查询失败回空但不落缓存：不许把一次失败记成「没分类」。
       return const [];
     }
   }
 
+  /// 计数：不带分类的总数走档案/本会话缓存（零 COUNT），
+  /// 现算出的回写档案补全；带分类的计数照旧现查。
   Future<int> count({String? category}) async {
+    final isTotal = category == null || category.isEmpty;
+    if (isTotal) {
+      final cached = _cachedTotalCount;
+      if (cached != null) return cached;
+    }
     try {
       final where = _categoryWhere(category);
       final rows = await _db.rawQuery(
@@ -932,7 +1055,12 @@ class MountedLibraryReader {
         '${where.$1}',
         where.$2,
       );
-      return (rows.first['c'] as num?)?.toInt() ?? 0;
+      final value = (rows.first['c'] as num?)?.toInt() ?? 0;
+      if (isTotal) {
+        _cachedTotalCount = value;
+        await _persistResults();
+      }
+      return value;
     } catch (_) {
       return 0;
     }
