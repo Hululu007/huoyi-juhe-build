@@ -27,6 +27,9 @@ import 'transform_settings_store.dart';
 /// 本壳出厂 realMoveEnabled=true（真实移动开），种账时关掉；
 /// 其余落盘字段（自动刮削/整理/成人链/分类视图）两边出厂一致，
 /// 站点链/启停/分类名单因两边站点注册表不同，沿本壳出厂名单。
+/// S6 追加：刮削节流五值（单站超时/总预算/最多打站数/正负
+/// 缓存时长）S6 起落盘可调，火蚁出厂值与本壳不同（12 秒/
+/// 45 秒/8 站/7 天/60 分），种账时一并按火蚁出厂种。
 Future<void> _seedHuoyiScrapeSettings() async {
   final hub = SettingsAccountHub.instance;
   if (!hub.onLedger) return;
@@ -35,7 +38,14 @@ Future<void> _seedHuoyiScrapeSettings() async {
   );
   if (existing != null && existing.isNotEmpty) return;
   await PanScrapeSettingsStore().save(
-    PanScrapeDefaults.settings.copyWith(realMoveEnabled: false),
+    PanScrapeDefaults.settings.copyWith(
+      realMoveEnabled: false,
+      requestTimeoutSeconds: 12,
+      totalBudgetSeconds: 45,
+      maxAdaptersPerScrape: 8,
+      cacheTtl: const Duration(days: 7),
+      negativeCacheTtl: const Duration(minutes: 60),
+    ),
   );
 }
 
