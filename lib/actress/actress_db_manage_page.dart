@@ -19,6 +19,7 @@ import 'actress_magnet_library.dart';
 import 'import_job_service.dart';
 import 'mounted_library.dart';
 import 'mounted_library_page.dart';
+import 'mounted_open_profile.dart';
 import 'actress_mytv_bind.dart';
 import 'actress_neon.dart';
 import 'all_files_access_prompt.dart';
@@ -72,6 +73,7 @@ class ActressDbManagePage extends StatefulWidget {
     this.store,
     this.mountStore,
     this.mountFilePicker,
+    this.mountProfileStore,
   });
 
   /// 来源层（测试注入假件；默认单例）。
@@ -106,6 +108,10 @@ class ActressDbManagePage extends StatefulWidget {
 
   /// 挂载登记存储（测试注入假件；默认真存储）。
   final MountedLibraryStore? mountStore;
+
+  /// 挂载打开档案存储（测试注入假件；默认真存储）：逐份三态
+  /// 显示与失效清档走它。
+  final MountedOpenProfileStore? mountProfileStore;
 
   /// 挂载选文件（测试注入；默认 SAF 原生选文件＋流式拷贝，
   /// 回本地路径）。
@@ -155,7 +161,13 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
   /// 不进演员库名单/分类/搜索。
   MountedLibraryStore get _mountStore =>
       widget.mountStore ?? MountedLibraryStore();
+  MountedOpenProfileStore get _mountProfileStore =>
+      widget.mountProfileStore ?? MountedOpenProfileStore();
   var _mountEntries = const <MountedLibraryEntry>[];
+
+  /// 逐份打开状态（三态明示）：随挂载登记一同刷新；文件不在
+  /// 的在判定当下已同步清档案（见 resolveMountedOpenState）。
+  var _mountStates = const <String, MountedOpenState>{};
   var _mountBusy = false;
 
   /// 已并存导入的磁力分类库登记（在导入库里）：只供状态行
@@ -299,8 +311,18 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
   Future<void> _refreshMounts() async {
     try {
       final entries = await _mountStore.load();
+      final states = <String, MountedOpenState>{};
+      for (final entry in entries) {
+        states[entry.path] = await resolveMountedOpenState(
+          entry.path,
+          store: _mountProfileStore,
+        );
+      }
       if (!mounted) return;
-      setState(() => _mountEntries = entries);
+      setState(() {
+        _mountEntries = entries;
+        _mountStates = states;
+      });
     } catch (_) {
       // 挂载登记读不到按没有处理，不挡管理页。
     }
@@ -377,6 +399,18 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
   }
 
   void _openMounted(MountedLibraryEntry entry) {
+    if (!File(entry.path).existsSync()) {
+      // 文件找不到了：不进页，弹中文提示；档案同步清掉、刷
+      // 新三态，绝不静默假装还在（与凡人侧同口径）。
+      unawaited(_mountProfileStore.remove(entry.path));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('文件找不到了 · 已回到未打开状态：${entry.name}'),
+        ),
+      );
+      unawaited(_refreshMounts());
+      return;
+    }
     final repository = widget.repository;
     final store = widget.store;
     if (repository == null || store == null) {
@@ -439,9 +473,26 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
                 Expanded(
                   child: InkWell(
                     onTap: () => _openMounted(entry),
-                    child: Text(
-                      '${entry.name}${sizeText(entry.sizeBytes)}',
-                      style: const TextStyle(color: Neon.cyan, fontSize: 13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${entry.name}${sizeText(entry.sizeBytes)}',
+                          style: const TextStyle(
+                            color: Neon.cyan,
+                            fontSize: 13,
+                          ),
+                        ),
+                        if (_mountStates[entry.path] != null)
+                          Text(
+                            mountedOpenStateLabel(_mountStates[entry.path]!),
+                            key: ValueKey('mount-state-${entry.path}'),
+                            style: const TextStyle(
+                              color: Neon.textDim,
+                              fontSize: 11,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
