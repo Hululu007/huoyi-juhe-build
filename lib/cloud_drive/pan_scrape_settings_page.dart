@@ -6,6 +6,8 @@
 /// - 开关区（勾选式）：自动刮削、成人链、分类视图、真实
 ///   移动（默认关＋防误移说明）、JavDB 无水印图通道；
 /// - JavDB Cookie 输入（网页版无码内容用，可空）；
+/// - TMDB API Key 输入（掩码＋已配置状态，存 TmdbConfig
+///   自家 SharedPreferences 账，与刮削设置账分开不混）；
 /// - 分类文件夹区：定稿 12 类逐个勾选；
 /// - 站点区两组勾选：番号链组（本地/JavDB/DMM/JavBus/
 ///   JavLibrary/FC2 与无码各站＋MDCx 全名单）与影视库组
@@ -15,8 +17,11 @@
 /// 带回多媒体页即时生效。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../tmdb/tmdb_config.dart';
 import 'pan_scrape_adapter.dart';
 import 'pan_scrape_archive.dart';
 import 'pan_scrape_settings.dart';
@@ -38,6 +43,14 @@ class _PanScrapeSettingsPageState extends State<PanScrapeSettingsPage> {
     text: widget.initial.javdbCookie,
   );
 
+  /// TMDB 配置走 TmdbConfig 自家账（SharedPreferences），
+  /// 页面打开时读一次；输入框永不回填明文，已配置只显示
+  /// 「已配置」状态，改 Key 靠输入新值覆盖。
+  TmdbConfig _tmdbConfig = const TmdbConfig();
+  var _tmdbLoaded = false;
+  var _tmdbObscure = true;
+  final _tmdbController = TextEditingController();
+
   static const _chainLabels = {
     'coded': '有码链',
     'uncensored': '无码链',
@@ -48,9 +61,63 @@ class _PanScrapeSettingsPageState extends State<PanScrapeSettingsPage> {
   };
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_loadTmdb());
+  }
+
+  @override
   void dispose() {
     _cookieController.dispose();
+    _tmdbController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadTmdb() async {
+    try {
+      final config = await TmdbConfig.load();
+      if (!mounted) return;
+      setState(() {
+        _tmdbConfig = config;
+        _tmdbLoaded = true;
+      });
+    } catch (_) {
+      // 读不到按未配置呈现：入口照常可填，保存时自会写账。
+      if (mounted) setState(() => _tmdbLoaded = true);
+    }
+  }
+
+  Future<void> _saveTmdbKey() async {
+    final key = _tmdbController.text.trim();
+    if (key.isEmpty) {
+      _tmdbFeedback('请先输入 TMDB API Key');
+      return;
+    }
+    final next = _tmdbConfig.copyWith(apiKey: key);
+    await next.save();
+    if (!mounted) return;
+    setState(() {
+      _tmdbConfig = next;
+      _tmdbController.clear();
+    });
+    _tmdbFeedback('TMDB API Key 已保存，下次刮削即生效');
+  }
+
+  Future<void> _clearTmdbKey() async {
+    final next = _tmdbConfig.copyWith(apiKey: '');
+    await next.save();
+    if (!mounted) return;
+    setState(() {
+      _tmdbConfig = next;
+      _tmdbController.clear();
+    });
+    _tmdbFeedback('TMDB API Key 已清除');
+  }
+
+  void _tmdbFeedback(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _apply(PanScrapeSettings next) async {
@@ -150,6 +217,7 @@ class _PanScrapeSettingsPageState extends State<PanScrapeSettingsPage> {
                 onSubmitted: (v) => _apply(_settings.copyWith(javdbCookie: v)),
               ),
             ),
+            _tmdbSection(context),
             _sectionTitle('分类文件夹（刮后归档）'),
             for (final category in panScrapeCategories)
               CheckboxListTile(
@@ -284,6 +352,86 @@ class _PanScrapeSettingsPageState extends State<PanScrapeSettingsPage> {
     final item = list.removeAt(index);
     list.insert(target, item);
     _apply(_settings.copyWith(chains: chains));
+  }
+
+  /// TMDB Key 区：状态行（已配置/未配置，不回显明文）＋
+  /// 说明＋掩码输入（可切换显示）＋保存/清除。颜色全走
+  /// 主题色板，输入框自带 OutlineInputBorder 边框，
+  /// 深浅双主题都成立。
+  Widget _tmdbSection(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final configured = _tmdbConfig.configured;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'TMDB API Key',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(width: 8),
+              if (_tmdbLoaded)
+                Text(
+                  configured ? '已配置' : '未配置',
+                  key: const ValueKey('pan-setting-tmdb-status'),
+                  style: TextStyle(
+                    color: configured
+                        ? colors.primary
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'TMDB 只用来补标题、年份、简介、评分和海报，不参与分类判定。'
+            '不填也能用：刮削会自动改走不要 Key 的公开源。',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('pan-setting-tmdb-key'),
+            controller: _tmdbController,
+            obscureText: _tmdbObscure,
+            decoration: InputDecoration(
+              labelText: 'TMDB API Key（可空）',
+              hintText: configured
+                  ? '输入新 Key 可覆盖现有配置'
+                  : '在 themoviedb.org 申请的 API Key',
+              border: const OutlineInputBorder(),
+              isDense: true,
+              suffixIcon: IconButton(
+                key: const ValueKey('pan-setting-tmdb-toggle'),
+                icon: Icon(
+                  _tmdbObscure ? Icons.visibility_off : Icons.visibility,
+                ),
+                onPressed: () =>
+                    setState(() => _tmdbObscure = !_tmdbObscure),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              OutlinedButton(
+                key: const ValueKey('pan-setting-tmdb-save'),
+                onPressed: _saveTmdbKey,
+                child: const Text('保存 TMDB Key'),
+              ),
+              const SizedBox(width: 12),
+              TextButton(
+                key: const ValueKey('pan-setting-tmdb-clear'),
+                onPressed: configured ? _clearTmdbKey : null,
+                child: const Text('清除'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _sectionTitle(String text) {

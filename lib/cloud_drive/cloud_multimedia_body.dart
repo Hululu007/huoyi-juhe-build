@@ -914,6 +914,12 @@ class _CloudMultimediaBodyState extends State<CloudMultimediaBody> {
       _archiver = null;
       if (!_scrapeSettings.archiveViewEnabled) _categoryFilter = '';
     });
+    // 设置页里可改 TMDB Key（走 TmdbConfig 自家账）：本页
+    // 的 _tmdbConfig 是 initState 读进来的缓存，返回时必须
+    // 重读，否则下方重建的前台服务还用旧 Key。后台队列那
+    // 路由 reloadSettings 内部自会 TmdbConfig.load() 新读。
+    await _loadTmdbConfig();
+    if (!mounted) return;
     unawaited(PanScrapeAutoBootstrap.reloadSettings(next));
     unawaited(_enrichAll(_entries, _generation));
     unawaited(_loadWall());
