@@ -27,6 +27,7 @@ import 'idj_runtime.dart';
 import 'js_bridge.dart';
 import 'py_bridge.dart';
 import 'legado_content.dart';
+import 'live_subscriptions.dart';
 import 'tvbox_config.dart';
 import 'xbpq_content.dart';
 
@@ -49,6 +50,10 @@ enum SourceKind {
   // 内存（见 SourceRegistry.cloudDriveEntries），不落盘、不进
   // _custom 持久化，登录/退出后由 CloudDriveStations.refresh 重算。
   cloudDrive,
+  // TVBox 配置里的 drpy 型 JS 站点（api 是 .js 文件）：步 1 只
+  // 登记（地址＋ext 引用都在条目里），JS 站点运行时是步 2 的
+  // 活，接入前 clientFor 恒回 null，条目 detail 写明原因。
+  tvboxJs,
 }
 
 extension SourceKindLabel on SourceKind {
@@ -64,6 +69,7 @@ extension SourceKindLabel on SourceKind {
     SourceKind.htmlImport => '本地网页',
     SourceKind.idjPlugin => 'JS 插件',
     SourceKind.cloudDrive => '网盘',
+    SourceKind.tvboxJs => 'JS 站点（drpy）',
   };
 }
 
@@ -654,6 +660,7 @@ class SourceRegistry {
             entry.kind == SourceKind.jsImport ||
             entry.kind == SourceKind.xbpqImport ||
             entry.kind == SourceKind.idjPlugin ||
+            entry.kind == SourceKind.tvboxJs ||
             entry.kind == SourceKind.legadoImport)
           DramaSite(entry.id, entry.name, categoriesFromExtra(entry.extra)),
     ]);
@@ -949,34 +956,28 @@ class SourceRegistry {
     if (!trimmed.toLowerCase().startsWith('http')) {
       throw StateError('远程 JSON 地址需要以 http 开头');
     }
-    final response = await http
-        .get(Uri.parse(trimmed))
-        .timeout(const Duration(seconds: 20));
-    if (response.statusCode != 200) {
-      throw StateError('远程 JSON 拉取失败：HTTP ${response.statusCode}');
-    }
+    final text = await _fetchConfigText(trimmed);
     final dynamic decoded;
     try {
-      decoded = jsonDecode(response.body);
+      decoded = decodeTvboxConfigText(text);
     } on FormatException {
       throw StateError('远程 JSON 不是有效的 JSON');
     }
-    final parsed = parseTvboxConfig(decoded);
-    if (parsed.sites.isEmpty) {
-      throw StateError('远程配置里没有可展开的站点');
-    }
-    return _expandTvboxConfig(
+    return _importDecodedConfig(
+      decoded: decoded,
       configId: customIdForUrl(trimmed),
       displayName: name.trim().isEmpty ? trimmed : name.trim(),
       address: trimmed,
-      parsed: parsed,
       originDetail: '来自远程配置',
+      baseUrl: trimmed,
     );
   }
 
-  /// 本地 TVBox 配置 JSON 文件版：与 addRemoteJson 共用同一套按站展开
-  /// 循环（见 [_expandTvboxConfig]），只差来源是文件内容不是 URL 拉取。
-  /// 文件名定配置号：同名文件重导会替换上一次展开的子站，不重复建站。
+  /// 本地 TVBox 配置 JSON 文件版：与 addRemoteJson 共用同一套导入
+  /// 流（见 [_importDecodedConfig]），只差来源是文件内容不是 URL
+  /// 拉取。文件名定配置号：同名文件重导会替换上一次展开的子站，
+  /// 不重复建站。本地文件没有配置地址，相对引用不解析（保持
+  /// 原样，绝对地址引用照常可用）。
   Future<SourceEntry> addLocalTvboxConfig(
     String jsonText, {
     String? fileName,
@@ -984,13 +985,9 @@ class SourceRegistry {
     await load();
     final dynamic decoded;
     try {
-      decoded = jsonDecode(jsonText.trim());
+      decoded = decodeTvboxConfigText(jsonText);
     } on FormatException {
       throw StateError('本地配置不是有效的 JSON');
-    }
-    final parsed = parseTvboxConfig(decoded);
-    if (parsed.sites.isEmpty) {
-      throw StateError('本地配置里没有可展开的站点');
     }
     final rawBase = (fileName ?? 'tvbox').split('/').last.split('\\').last;
     final stem = rawBase.contains('.')
@@ -998,13 +995,133 @@ class SourceRegistry {
         : rawBase;
     final slug = _sanitizeFileBase(stem);
     final display = fileName?.trim() ?? '';
-    return _expandTvboxConfig(
+    return _importDecodedConfig(
+      decoded: decoded,
       configId: 'localtvbox_$slug',
       displayName: display.isEmpty ? '本地 TVBox 配置' : display,
       address: display,
-      parsed: parsed,
       originDetail: '来自本地 JSON 配置',
+      baseUrl: '',
     );
+  }
+
+  /// 拉配置全文：按字节取、UTF-8 解码（配置多为 UTF-8 且常不
+  /// 带 charset 头，按 response.body 的默认解码会把中文站名解
+  /// 成乱码——xbpq 展开支路早已是 bodyBytes 口径，这里对齐）。
+  static Future<String> _fetchConfigText(String url) async {
+    final response = await http
+        .get(Uri.parse(url))
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      throw StateError('远程 JSON 拉取失败：HTTP ${response.statusCode}');
+    }
+    return utf8.decode(response.bodyBytes, allowMalformed: true);
+  }
+
+  /// 解码后配置的统一导入流（远程/本地/多仓子配置共用一本账）：
+  /// 多仓（顶层 urls）转 [_importDepot] 逐仓导入；普通配置走
+  /// [_expandTvboxConfig] 按站展开。站点与直播都为空才算空
+  /// 配置（纯直播配置是合法形态，FongMi 同口径）。
+  Future<SourceEntry> _importDecodedConfig({
+    required dynamic decoded,
+    required String configId,
+    required String displayName,
+    required String address,
+    required String originDetail,
+    required String baseUrl,
+    bool allowDepot = true,
+  }) async {
+    final parsed = parseTvboxConfig(decoded, baseUrl: baseUrl);
+    if (parsed.depot.isNotEmpty) {
+      if (!allowDepot) {
+        throw StateError('多仓配置不能再嵌套多仓');
+      }
+      return _importDepot(
+        depot: parsed.depot,
+        depotId: configId,
+        displayName: displayName,
+        address: address,
+        originDetail: originDetail,
+      );
+    }
+    if (parsed.sites.isEmpty && parsed.lives.isEmpty) {
+      throw StateError('配置里没有可展开的站点或直播');
+    }
+    return _expandTvboxConfig(
+      configId: configId,
+      displayName: displayName,
+      address: address,
+      parsed: parsed,
+      originDetail: originDetail,
+    );
+  }
+
+  /// 多仓导入：逐仓拉子配置、各自按普通配置导入（子配置自有
+  /// 配置号与展开账），仓父条目只记子配置号清单；重导先整树
+  /// 清掉上一代子配置，不留孤儿。单个子仓失败记进 skipped
+  /// 不掀整仓，全部失败才抛错。
+  Future<SourceEntry> _importDepot({
+    required List<TvboxDepotEntry> depot,
+    required String depotId,
+    required String displayName,
+    required String address,
+    required String originDetail,
+  }) async {
+    final previous = customById(depotId);
+    final previousChildren =
+        (previous?.extra['depotConfigIds'] as List?)
+            ?.whereType<String>()
+            .toList() ??
+        const <String>[];
+    for (final childId in previousChildren) {
+      if (childId != depotId) await removeCustom(childId);
+    }
+    _custom = [
+      for (final existing in _custom)
+        if (existing.id != depotId) existing,
+    ];
+    final childIds = <String>[];
+    final notes = <String>[];
+    for (final item in depot) {
+      final label = item.name.isEmpty ? item.url : item.name;
+      try {
+        final text = await _fetchConfigText(item.url);
+        final decoded = decodeTvboxConfigText(text);
+        final parent = await _importDecodedConfig(
+          decoded: decoded,
+          configId: customIdForUrl(item.url),
+          displayName: label,
+          address: item.url,
+          originDetail: '来自多仓配置',
+          baseUrl: item.url,
+          allowDepot: false,
+        );
+        childIds.add(parent.id);
+      } on FormatException {
+        notes.add('$label：子配置不是有效的 JSON，已跳过');
+      } catch (error) {
+        notes.add('$label：子配置导入失败（$error），已跳过');
+      }
+    }
+    if (childIds.isEmpty) {
+      throw StateError('多仓配置里的子配置全部导入失败');
+    }
+    final entry = SourceEntry(
+      id: depotId,
+      name: displayName,
+      kind: SourceKind.remoteJson,
+      address: address,
+      detail: '多仓配置：已导入 ${childIds.length} 个子配置'
+          '${notes.isEmpty ? '' : '，跳过 ${notes.length} 个'}',
+      extra: {
+        'depotConfigIds': childIds,
+        if (notes.isNotEmpty) 'skippedNotes': notes,
+      },
+    );
+    _custom = [..._custom, entry];
+    _registerCustomSites();
+    await _persist();
+    return entry;
   }
 
   /// TVBox 配置按站展开（远程与本地共用）：先清掉同一配置号的上一次
@@ -1024,6 +1141,9 @@ class SourceRegistry {
             existing.id != configId)
           existing,
     ];
+    // 同一本账：重导先清掉上一次接入的直播订阅（归属本配置），
+    // 下面按新内容重新接入，不留孤儿订阅。
+    await LiveSubscriptionStore.instance.removeByOrigin('tvbox:$configId');
     final usedIds = <String>{};
     String childId(String slug) {
       var id = '${configId}_$slug';
@@ -1075,6 +1195,7 @@ class SourceRegistry {
                 kind: SourceKind.xbpqImport,
                 address: '$id.json',
                 detail: originDetail,
+                enabled: !site.hidden,
                 extra: {
                   'path': file.path,
                   'remoteConfigId': configId,
@@ -1093,6 +1214,7 @@ class SourceRegistry {
               kind: SourceKind.jarImport,
               address: site.jarUrl,
               detail: originDetail,
+              enabled: !site.hidden,
               extra: {
                 'configId': configId,
                 'className': site.className,
@@ -1112,7 +1234,12 @@ class SourceRegistry {
               kind: SourceKind.customMaccms,
               address: site.apiUrl,
               detail: '$originDetail · 接口地址已转站首页抓取',
-              extra: {'remoteConfigId': configId, 'contentType': 'video'},
+              enabled: !site.hidden,
+              extra: {
+                'remoteConfigId': configId,
+                'contentType': 'video',
+                'siteType': site.type,
+              },
             ),
           );
         case TvboxSiteKind.py:
@@ -1136,6 +1263,7 @@ class SourceRegistry {
                 kind: SourceKind.pyImport,
                 address: site.apiUrl,
                 detail: originDetail,
+                enabled: !site.hidden,
                 extra: {
                   'path': file.path,
                   'ext': site.ext,
@@ -1147,25 +1275,155 @@ class SourceRegistry {
           } catch (error) {
             skipped.add('${site.name}：py 下载失败（$error），已跳过');
           }
+        case TvboxSiteKind.js:
+          // drpy 型 JS 站点：步 1 只登记（运行时地址与 ext 都在
+          // 条目里），运行时接入是步 2；detail 写明原因，不许
+          // 静默丢弃、也不许假装可用。
+          children.add(
+            SourceEntry(
+              id: childId(site.key),
+              name: site.name,
+              kind: SourceKind.tvboxJs,
+              address: site.apiUrl,
+              detail: '$originDetail · JS 站点（drpy）已登记，运行时待补齐，暂不可用',
+              enabled: !site.hidden,
+              extra: {
+                'ext': site.ext,
+                'remoteConfigId': configId,
+                'contentType': 'video',
+                'siteType': site.type,
+              },
+            ),
+          );
       }
     }
-    if (children.isEmpty) {
+    // 直播段接入（与站点同一本账）：能接订阅店的当场接入，
+    // 接不上的逐条记进 skipped 并把规格留档在父条目上。
+    var livesConnected = 0;
+    final livesPending = <Map<String, dynamic>>[];
+    for (final live in parsed.lives) {
+      final connected = await _connectTvboxLive(
+        configId: configId,
+        live: live,
+        skipped: skipped,
+      );
+      if (connected) {
+        livesConnected++;
+      } else {
+        livesPending.add({
+          'name': live.name,
+          'type': live.type,
+          'url': live.url,
+          'api': live.api,
+          'epg': live.epg,
+        });
+      }
+    }
+    if (children.isEmpty && livesConnected == 0) {
       throw StateError('配置里的站点全部展开失败');
+    }
+    final detailBuffer = StringBuffer('已展开 ${children.length} 个站');
+    if (skipped.isNotEmpty) detailBuffer.write('，跳过 ${skipped.length} 个');
+    if (parsed.lives.isNotEmpty) {
+      detailBuffer.write('；直播接入 $livesConnected 条');
+      if (livesPending.isNotEmpty) {
+        detailBuffer.write('，${livesPending.length} 条已登记待接入');
+      }
+    }
+    if (parsed.parses.isNotEmpty) {
+      detailBuffer.write('；解析线 ${parsed.parses.length} 条已登记（暂无消费面）');
     }
     final entry = SourceEntry(
       id: configId,
       name: displayName,
       kind: SourceKind.remoteJson,
       address: address,
-      detail: '已展开 ${children.length} 个站'
-          '${skipped.isEmpty ? '' : '，跳过 ${skipped.length} 个'}',
+      detail: detailBuffer.toString(),
+      extra: {
+        if (parsed.parses.isNotEmpty)
+          'parses': [
+            for (final parse in parsed.parses)
+              {'name': parse.name, 'type': parse.type, 'url': parse.url},
+          ],
+        if (livesPending.isNotEmpty) 'livesPending': livesPending,
+        if (parsed.otherSegments.isNotEmpty)
+          'otherSegments': parsed.otherSegments,
+        if (skipped.isNotEmpty)
+          'skippedNotes': skipped.take(50).toList(),
+      },
     );
     _custom = [..._custom, entry, ...children];
+    _registerCustomSites();
     await _persist();
     for (final child in children) {
+      if (child.kind == SourceKind.tvboxJs) continue;
       _triggerCategoryExtraction(child.id);
     }
     return entry;
+  }
+
+  /// TVBox 直播段一条的接入：订阅店是本线直播的既有消费面。
+  /// - 内嵌 groups 分组 → 已转 TXT 文本，走本地导入；
+  /// - 播放列表地址 → 走远程订阅（名称/EPG 以配置为准）；
+  ///   地址吐的是 JSON 分组文本（订阅店只认 m3u/txt）时，
+  ///   现拉现转再走本地导入；
+  /// - Spider 直播（api 非空）与无地址条目 → 接不上，记
+  ///   skipped 并回 false（规格由调用方留档在父条目）。
+  /// 接入失败同样记 skipped 回 false，不掀整份配置。
+  Future<bool> _connectTvboxLive({
+    required String configId,
+    required TvboxLiveSpec live,
+    required List<String> skipped,
+  }) async {
+    final origin = 'tvbox:$configId';
+    final store = LiveSubscriptionStore.instance;
+    if (live.api.isNotEmpty) {
+      skipped.add('直播「${live.name}」是 Spider 直播源，本线暂无直播 Spider 运行时，已登记未接入');
+      return false;
+    }
+    if (live.inlineText.isNotEmpty) {
+      try {
+        await store.addLocal(
+          name: live.name,
+          content: live.inlineText,
+          origin: origin,
+        );
+        return true;
+      } catch (error) {
+        skipped.add('直播「${live.name}」接入失败（$error），已登记未接入');
+        return false;
+      }
+    }
+    if (live.url.isEmpty) {
+      skipped.add('直播「${live.name}」缺少播放列表地址，已登记未接入');
+      return false;
+    }
+    try {
+      await store.addRemote(
+        live.url,
+        nameOverride: live.name,
+        epgOverride: live.epg,
+        origin: origin,
+      );
+      return true;
+    } catch (_) {
+      // 远程订阅只认 m3u/txt：地址吐 JSON 分组时现拉现转。
+      try {
+        final text = await LiveSubscriptionStore.fetchSubscriptionText(
+          live.url,
+        );
+        final decoded = jsonDecode(text);
+        if (decoded is List) {
+          final txt = tvboxLiveGroupsToTxt(decoded);
+          if (txt.isNotEmpty) {
+            await store.addLocal(name: live.name, content: txt, origin: origin);
+            return true;
+          }
+        }
+      } catch (_) {}
+      skipped.add('直播「${live.name}」接入失败（播放列表拉取或解析失败），已登记未接入');
+      return false;
+    }
   }
 
   Future<SourceEntry> addJsImport(
@@ -1768,10 +2026,24 @@ class SourceRegistry {
   Future<void> removeCustom(String id) async {
     await load();
     final removed = customById(id);
+    // 多仓父条目：先整树删掉它的子配置（子配置各自再走本函数
+    // 清自己的子站与直播），最后才删仓父本身。
+    final depotChildren =
+        (removed?.extra['depotConfigIds'] as List?)
+            ?.whereType<String>()
+            .toList() ??
+        const <String>[];
+    for (final childId in depotChildren) {
+      if (childId != id) await removeCustom(childId);
+    }
     _custom = [
       for (final entry in _custom)
         if (entry.id != id && entry.extra['remoteConfigId'] != id) entry,
     ];
+    if (removed?.kind == SourceKind.remoteJson) {
+      // 配置同一本账：删配置连带清它接入的直播订阅。
+      await LiveSubscriptionStore.instance.removeByOrigin('tvbox:$id');
+    }
     if (removed?.extra['builtin'] == true) {
       // 内置 jar 站删后记墓碑，下次补齐不再复活；下载文件夹原文件不在此处处理。
       _deletedBuiltin.add(id);
@@ -1966,6 +2238,12 @@ class SourceRegistry {
         final pluginId = custom.extra['pluginId'] as String? ?? '';
         if (pluginId.isEmpty) return null;
         return IdjSiteContentClient(pluginId: pluginId, store: idjStore);
+      }
+      if (custom.kind == SourceKind.tvboxJs) {
+        // drpy 型 JS 站点：步 1 只登记，运行时（步 2）接入前
+        // 恒不可用——回 null 让上层走「该站源当前不可用」的
+        // 既有提示，条目 detail 写明待补齐原因，不假装能开。
+        return null;
       }
       if (custom.kind == SourceKind.jarImport) {
         final className = custom.extra['className'] as String? ?? '';

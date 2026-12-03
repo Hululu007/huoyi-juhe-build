@@ -30,6 +30,7 @@ class LiveSubscription {
     this.groupCount = 0,
     this.updatedAtMs = 0,
     this.legacyChannels = const [],
+    this.origin = '',
   });
 
   static const kindFile = 'file';
@@ -58,6 +59,11 @@ class LiveSubscription {
   /// 取频道时 content 为空就用它。正常导入恒为空。
   final List<LiveChannel> legacyChannels;
 
+  /// 归属标记：空＝用户在直播面手动导入；`tvbox:<配置号>`＝
+  /// 随某份 TVBox 配置的 lives 段接入（配置重导/删除时按此
+  /// 归属整批清理，与配置同一本账，不留孤儿订阅）。
+  final String origin;
+
   String get sourceId => 'm3u:$id';
   bool get isUrl => kind == kindUrl;
 
@@ -80,6 +86,7 @@ class LiveSubscription {
     groupCount: groupCount ?? this.groupCount,
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     legacyChannels: legacyChannels ?? this.legacyChannels,
+    origin: origin,
   );
 
   Map<String, dynamic> toJson() => {
@@ -94,6 +101,7 @@ class LiveSubscription {
     'updatedAtMs': updatedAtMs,
     if (legacyChannels.isNotEmpty)
       'channels': [for (final channel in legacyChannels) channel.toJson()],
+    if (origin.isNotEmpty) 'origin': origin,
   };
 
   factory LiveSubscription.fromJson(Map<String, dynamic> json) {
@@ -112,6 +120,7 @@ class LiveSubscription {
           if (row is Map)
             LiveChannel.fromJson(Map<String, dynamic>.from(row)),
       ].whereType<LiveChannel>().toList(),
+      origin: json['origin'] as String? ?? '',
     );
   }
 }
@@ -316,6 +325,7 @@ class LiveSubscriptionStore extends ChangeNotifier {
     required String name,
     required String content,
     String fileName = '',
+    String origin = '',
   }) async {
     await load();
     final id = _newId();
@@ -333,6 +343,7 @@ class LiveSubscriptionStore extends ChangeNotifier {
       channelCount: report.channels.length,
       groupCount: report.channels.map((c) => c.group).toSet().length,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+      origin: origin,
     );
     _items = [..._items, sub];
     await _persist();
@@ -342,7 +353,15 @@ class LiveSubscriptionStore extends ChangeNotifier {
 
   /// 远程订阅：拉取 → 解析验真 → 落盘（地址 + 内容快照）。
   /// 地址不合法 / 拉不到 / 解析 0 频道分别按原因抛错，不落盘。
-  Future<LiveSubscription> addRemote(String url) async {
+  /// [nameOverride]/[epgOverride] 给配置接入用（TVBox lives 段
+  /// 自带名称与节目单地址时以配置为准，不从内容反推）；
+  /// [origin] 是归属标记（见 [LiveSubscription.origin]）。
+  Future<LiveSubscription> addRemote(
+    String url, {
+    String? nameOverride,
+    String? epgOverride,
+    String origin = '',
+  }) async {
     await load();
     final trimmed = url.trim();
     final uri = Uri.tryParse(trimmed);
@@ -356,14 +375,19 @@ class LiveSubscriptionStore extends ChangeNotifier {
     final report = parseLivePlaylist(text, sourceId: 'm3u:$id');
     final sub = LiveSubscription(
       id: id,
-      name: liveRemoteSubscriptionName(text, trimmed),
+      name: (nameOverride ?? '').trim().isNotEmpty
+          ? nameOverride!.trim()
+          : liveRemoteSubscriptionName(text, trimmed),
       kind: LiveSubscription.kindUrl,
       url: trimmed,
       content: text,
-      epg: report.epg,
+      epg: (epgOverride ?? '').trim().isNotEmpty
+          ? epgOverride!.trim()
+          : report.epg,
       channelCount: report.channels.length,
       groupCount: report.channels.map((c) => c.group).toSet().length,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+      origin: origin,
     );
     _items = [..._items, sub];
     await _persist();
@@ -460,6 +484,20 @@ class LiveSubscriptionStore extends ChangeNotifier {
     await _persist();
     notifyListeners();
     return updated;
+  }
+
+  /// 按归属整批删除（TVBox 配置重导/删除时清它接入的直播
+  /// 订阅）。origin 为空直接返回 0，不许误删手动导入的订阅。
+  Future<int> removeByOrigin(String origin) async {
+    if (origin.isEmpty) return 0;
+    await load();
+    final next = _items.where((sub) => sub.origin != origin).toList();
+    final removed = _items.length - next.length;
+    if (removed == 0) return 0;
+    _items = next;
+    await _persist();
+    notifyListeners();
+    return removed;
   }
 
   /// 删一条订阅（记录与快照都在同一条 JSON 里，一并消失）。
