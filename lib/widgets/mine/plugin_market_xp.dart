@@ -88,6 +88,9 @@ class XpInstallProgressDialog extends StatelessWidget {
 /// 顶部搜索 + 分类条，下面是市场卡片网格（图标/名称/版本/装或卸），
 /// 底部是已装列表（可卸载）。安装进度走 [XpInstallProgressDialog]。
 /// 装完不是假活：py 站点包直接进站点列表，能选源能播放。
+/// 卡片带兼容点（market_compat.dart）：绿点 = 鸿蒙影视能用，红点 =
+/// 不能用（鸿蒙 DS 原生条目与本应用没消费端的载荷形态），红点卡
+/// 下行写原因、点「不支持」看全文，点装仍走统一判定拒装。
 class PluginMarketSection extends StatefulWidget {
   const PluginMarketSection({super.key});
 
@@ -172,11 +175,12 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   }
 
   List<String> get _categories {
-    // 「内核」是固定分类：换引擎本体也走这个市场。
+    // 「内核」是固定分类：换引擎本体也走这个市场（上游 12.20 市场换核）。
     final names = <String>{'全部插件', '内核'};
-    // 只按「站点插件」出分类：模块/直播/app/env 这类本版没有消费端，
-    // 列出来只会误导（2026-12-15 用户令：只认站点插件）。
-    for (final entry in _entries.where((e) => e.installable)) {
+    // 分类按全部条目出：不能用的条目不再藏起来，而是照常列出、
+    // 卡上标红点写明原因（2026-12-03 20:47 定版：市场条目区分
+    // 鸿蒙与鸿蒙影视，能通用绿点、不能用红点＋中文原因）。
+    for (final entry in _entries) {
       if (entry.category.isEmpty) continue;
       names.add(entry.category);
     }
@@ -194,8 +198,8 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   List<MarketPluginEntry> get _visible {
     final keyword = _keyword.trim().toLowerCase();
     return _entries.where((entry) {
-      // 市场只列能真正装进本版的站点插件，别的分类不混进来。
-      if (!entry.installable) return false;
+      // 全部条目都列：能用的绿点、不能用的红点＋原因（见 _card），
+      // 不再按可装与否藏条目（2026-12-03 20:47 定版）。
       if (_category != '全部插件' && entry.category != _category) return false;
       if (keyword.isEmpty) return true;
       return entry.name.toLowerCase().contains(keyword) ||
@@ -1153,6 +1157,20 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
           children: [
             Row(
               children: [
+                // 兼容点（2026-12-03 20:47 定版）：绿 = 鸿蒙影视能用，
+                // 红 = 不能用，原因在卡片下行与「不支持」弹窗里。
+                Container(
+                  key: ValueKey('plugin-market-dot-${entry.pluginId}'),
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: supported
+                        ? const Color(0xFF4CD964)
+                        : const Color(0xFFFF5252),
+                  ),
+                ),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     entry.name,
@@ -1182,13 +1200,19 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
               children: [
                 Expanded(
                   child: Text(
-                    'v${entry.version}'
-                    '${entry.stations > 1 ? ' · ${entry.stations} 站' : ''}',
+                    // 红点条目下行直接写不能用的原因（截断时点
+                    // 「不支持」看全文）；绿点照旧显版本/站数。
+                    supported
+                        ? 'v${entry.version}'
+                            '${entry.stations > 1 ? ' · ${entry.stations} 站' : ''}'
+                        : entry.unsupportedReason,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 9.5,
-                      color: Colors.white38,
+                      color: supported
+                          ? Colors.white38
+                          : const Color(0xFFFF8A80),
                       height: 1.1,
                     ),
                   ),
