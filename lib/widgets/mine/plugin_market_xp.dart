@@ -257,13 +257,28 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     );
   }
 
+  /// 卸载确认文案按条目形态分：DS 独立应用只能删安装记录、
+  /// 直播配置删订阅、游戏包删落盘文件，默认才是删站点。
+  String _uninstallMessage(MarketPluginEntry entry) {
+    if (entry.entryType == 'apk') {
+      return '确定移除「${entry.name}」的安装记录？应用本身请在系统设置里卸载。';
+    }
+    if (entry.entryType == 'live') {
+      return '确定卸载「${entry.name}」？它加进来的直播订阅会一起移除。';
+    }
+    if (entry.entryType == 'source') {
+      return '确定卸载「${entry.name}」？落盘的游戏文件会一起删掉。';
+    }
+    return '确定卸载「${entry.name}」？它带进来的站点会一起移除。';
+  }
+
   Future<void> _uninstall(MarketPluginEntry entry) async {
     if (_busyId.isNotEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => _XpConfirmDialog(
         title: '卸载插件',
-        message: '确定卸载「${entry.name}」？它带进来的站点会一起移除。',
+        message: _uninstallMessage(entry),
         confirmText: '卸载',
       ),
     );
@@ -1202,9 +1217,13 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
                   child: Text(
                     // 红点条目下行直接写不能用的原因（截断时点
                     // 「不支持」看全文）；绿点照旧显版本/站数。
+                    // DS 独立应用的台账只记「已调起安装」（用户在
+                    // 系统界面取消与否回不来），下行如实写这个态。
                     supported
-                        ? 'v${entry.version}'
-                            '${entry.stations > 1 ? ' · ${entry.stations} 站' : ''}'
+                        ? installed && entry.entryType == 'apk'
+                            ? '已调起安装 · v${entry.version}'
+                            : 'v${entry.version}'
+                                '${entry.stations > 1 ? ' · ${entry.stations} 站' : ''}'
                         : entry.unsupportedReason,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

@@ -1,12 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_update.dart';
 import '../idj_plugin_store.dart';
+import '../live_subscriptions.dart';
+import '../public_folder.dart';
 import '../source_registry.dart';
+import 'ds_packages.dart';
 import 'fxp_package.dart';
 import 'market_compat.dart';
 
@@ -24,6 +31,14 @@ import 'market_compat.dart';
 ///
 /// 索引缓存落 SharedPreferences，断网时用上一次的；下载按条目 sha256
 /// 校验，哈希不符拒装（损坏包不落盘）。
+///
+/// DS 原生条目（带 `type` 字段）中已支持的三形态走各自的分发
+/// （DS 插件支持第一批，校验口径是 DS 登记的 md5，见 ds_packages）：
+/// - apk/app 真·独立应用 → 落临时 .apk 后走系统安装器（自更新同
+///   通道），台账只记「已调起安装」，不冒充已装好；
+/// - live/app 直播配置 JSON → 逐条落 [LiveSubscriptionStore]；
+/// - source 游戏资源包（nes-games/j2me-games）→ 解压落共享目录
+///   dsplayer/game/（包内 source.json 的 target/desc 定版落点）。
 
 /// 市场索引地址（单一来源，与插件仓库同仓）。
 const String kPluginMarketIndexUrl =
@@ -49,6 +64,9 @@ class MarketPluginEntry {
     required this.category,
     required this.updatedAt,
     this.entryType = '',
+    this.md5 = '',
+    this.platforms = const [],
+    this.pkg = '',
   });
 
   final String pluginId;
@@ -69,6 +87,17 @@ class MarketPluginEntry {
   /// 判定据此分两家（见 market_compat.dart）。
   final String entryType;
 
+  /// DS 条目的登记校验和（DS 格式只有 md5，没有 sha256）：
+  /// DS 分发分支据此校验（口径见 ds_packages.dart）。
+  final String md5;
+
+  /// 条目声明的平台（android / win32）：DS 条目带，FXPK/idj 无。
+  final List<String> platforms;
+
+  /// DS 独立应用条目声明的安卓包名（部分条目带）：装后核对身份
+  /// 的兜底（首选是安装包归档信息实读）。
+  final String pkg;
+
   /// FXPK 二进制包（市场里的 `.exe` 分发名）。
   bool get isFxp => format == 'fxp1' || url.endsWith('.exe');
 
@@ -83,6 +112,8 @@ class MarketPluginEntry {
         url: url,
         pluginId: pluginId,
         entryType: entryType,
+        category: category,
+        platforms: platforms,
       );
 
   /// 本树能不能真的用上（= 兼容判定绿点）。
@@ -107,6 +138,12 @@ class MarketPluginEntry {
       category: '${raw['category'] ?? ''}'.trim(),
       updatedAt: '${raw['updatedAt'] ?? ''}'.trim(),
       entryType: '${raw['type'] ?? ''}'.trim(),
+      md5: '${raw['md5'] ?? ''}'.trim().toLowerCase(),
+      platforms: [
+        for (final p in raw['platforms'] as List? ?? const [])
+          '$p'.trim(),
+      ].where((p) => p.isNotEmpty).toList(),
+      pkg: '${raw['pkg'] ?? ''}'.trim(),
     );
   }
 }
@@ -136,6 +173,38 @@ class PluginMarketStore {
   static const String _cacheKey = 'fxp_market_cache_v1';
   static const String _installedKey = 'fxp_market_installed_v1';
 
+  /// DS 条目的安装台账（与 FXPK 的版本表分开存：DS 三形态各自要
+  /// 记的东西不同——apk 记包名、live 记订阅 id、资源包记落盘
+  /// 目录）。[installedVersions] 对外合并两表，界面口径不变。
+  static const String _dsLedgerKey = 'ds_market_ledger_v1';
+
+  /// 测试注入：非空时下载走它代替真实 HTTP（与
+  /// LiveSubscriptionStore.fetchTextForTest 同风格）。
+  @visibleForTesting
+  static Future<List<int>?> Function(MarketPluginEntry entry)?
+      downloadBytesForTest;
+
+  /// 测试注入：DS 资源包的共享根 / 全部文件访问三件套。
+  @visibleForTesting
+  static Future<String> Function()? dsPublicRootForTest;
+  @visibleForTesting
+  static Future<bool> Function()? dsAllFilesAccessForTest;
+  @visibleForTesting
+  static Future<bool> Function()? dsRequestAccessForTest;
+
+  /// 测试注入：DS apk 分发用的更新桥（通道 mock）。
+  @visibleForTesting
+  static AppUpdateBridge? appUpdateBridgeForTest;
+
+  @visibleForTesting
+  static void resetTestHooks() {
+    downloadBytesForTest = null;
+    dsPublicRootForTest = null;
+    dsAllFilesAccessForTest = null;
+    dsRequestAccessForTest = null;
+    appUpdateBridgeForTest = null;
+  }
+
   List<MarketPluginEntry> _entries = const <MarketPluginEntry>[];
   String _indexName = '';
   bool _loading = false;
@@ -146,20 +215,68 @@ class PluginMarketStore {
 
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
-  /// 已装记录：pluginId → 装上的版本。
+  /// 已装记录：pluginId → 装上的版本（FXPK/idj 的版本表 + DS
+  /// 台账合并；DS 的 apk 只表示「已调起安装」，见台账口径）。
   Future<Map<String, String>> installedVersions() async {
     final prefs = await _prefs;
+    final result = <String, String>{};
     final raw = prefs.getString(_installedKey);
-    if (raw == null || raw.isEmpty) return <String, String>{};
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          result.addAll(decoded.map((k, v) => MapEntry('$k', '$v')));
+        }
+      } catch (_) {
+        // 记录损坏当没装过：界面会重新给「安装」，不会卡在假已装。
+      }
+    }
+    final ledger = await _dsLedger();
+    for (final entry in ledger.entries) {
+      final version = entry.value['version'];
+      if (version is String && version.isNotEmpty) {
+        result[entry.key] = version;
+      }
+    }
+    return result;
+  }
+
+  /// DS 安装台账全表：pluginId → 记录（kind/version + 各形态
+  /// 自带字段）。记录损坏当空表，不掀市场页。
+  Future<Map<String, Map<String, dynamic>>> _dsLedger() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_dsLedgerKey);
+    if (raw == null || raw.isEmpty) return <String, Map<String, dynamic>>{};
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
-        return decoded.map((k, v) => MapEntry('$k', '$v'));
+        return decoded.map(
+          (k, v) => MapEntry(
+            '$k',
+            v is Map
+                ? Map<String, dynamic>.from(v)
+                : <String, dynamic>{},
+          ),
+        );
       }
     } catch (_) {
-      // 记录损坏当没装过：界面会重新给「安装」，不会卡在假已装。
+      // 同上：损坏当没装过。
     }
-    return <String, String>{};
+    return <String, Map<String, dynamic>>{};
+  }
+
+  Future<void> _writeDsLedger(Map<String, Map<String, dynamic>> value) async {
+    final prefs = await _prefs;
+    await prefs.setString(_dsLedgerKey, jsonEncode(value));
+  }
+
+  Future<void> _recordDsInstall(
+    MarketPluginEntry entry,
+    Map<String, dynamic> record,
+  ) async {
+    final ledger = await _dsLedger();
+    ledger[entry.pluginId] = {'version': entry.version, ...record};
+    await _writeDsLedger(ledger);
   }
 
   Future<void> _writeInstalled(Map<String, String> value) async {
@@ -264,6 +381,11 @@ class PluginMarketStore {
         message: '下载失败，检查网络后重试',
       );
     }
+    // DS 原生条目走自己的分发（md5 校验 + 按形态落地），不进
+    // sha256/FXPK 路。
+    if (entry.entryType.isNotEmpty) {
+      return _installDsEntry(bytes, entry, onProgress: onProgress);
+    }
     if (entry.sha256.isNotEmpty) {
       onProgress?.call(0.55, '正在校验文件…');
       final digest = sha256.convert(bytes).toString();
@@ -303,6 +425,8 @@ class PluginMarketStore {
     MarketPluginEntry entry, {
     MarketProgress? onProgress,
   }) async {
+    final injected = downloadBytesForTest;
+    if (injected != null) return injected(entry);
     final base = Uri.parse(kPluginMarketIndexUrl);
     final target = base.resolve(entry.url).toString();
     for (final url in <String>[
@@ -408,6 +532,217 @@ class PluginMarketStore {
     );
   }
 
+  /// DS 原生条目分发：先按 DS 登记口径验完整性（md5 硬关），再
+  /// 按形态落地。能走到这里的都是兼容判定绿点的形态；其余形态
+  /// 在 install() 入口已被拒装，不会进来。
+  Future<MarketInstallOutcome> _installDsEntry(
+    List<int> bytes,
+    MarketPluginEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    onProgress?.call(0.55, '正在校验文件…');
+    final integrityError = verifyDsPackageIntegrity(
+      bytes,
+      md5Hex: entry.md5,
+      size: entry.size,
+    );
+    if (integrityError != null) {
+      return MarketInstallOutcome(ok: false, message: integrityError);
+    }
+    onProgress?.call(0.65, '正在安装…');
+    return switch (entry.entryType) {
+      'apk' => _installDsApk(bytes, entry, onProgress: onProgress),
+      'live' => _installDsLive(bytes, entry),
+      'source' => _installDsResource(bytes, entry, onProgress: onProgress),
+      _ => MarketInstallOutcome(ok: false, message: entry.unsupportedReason),
+    };
+  }
+
+  /// DS-1 真·独立 APK：落应用支持目录的临时 .apk → 读归档信息
+  /// 核对包名 → 走自更新同一条系统安装器通道。用户在系统界面里
+  /// 取消安装无法回知，所以台账与文案只记「已调起安装」。
+  Future<MarketInstallOutcome> _installDsApk(
+    List<int> bytes,
+    MarketPluginEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory('${support.path}/market_ds_apk');
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/${entry.pluginId}.apk');
+      await file.writeAsBytes(bytes, flush: true);
+      final bridge = appUpdateBridgeForTest ?? AppUpdateBridge.instance;
+      final info = await bridge.apkInfo(file.path);
+      final pkgName = info?.packageName ?? entry.pkg;
+      onProgress?.call(0.85, '正在打开系统安装…');
+      final error = await bridge.installApk(file.path);
+      if (error != null) {
+        // install_permission 等失败口径由桥给中文文案，原样转达，
+        // 不登记台账（还没装成）。
+        return MarketInstallOutcome(ok: false, message: error.message);
+      }
+      await _recordDsInstall(entry, {
+        'kind': 'apk',
+        if (pkgName.isNotEmpty) 'pkg': pkgName,
+        'path': file.path,
+      });
+      return MarketInstallOutcome(
+        ok: true,
+        message: '已调起系统安装「${entry.name}」，请在安装界面完成安装',
+      );
+    } catch (error) {
+      return MarketInstallOutcome(ok: false, message: '安装失败：$error');
+    }
+  }
+
+  /// DS-2 直播配置：解析 JSON → 逐条落直播订阅（装时顺手拉一次
+  /// 内容快照，拉不到订阅照样建、靠刷新补）。ua 字段本树订阅
+  /// 模型没有对应位，丢弃（登记在 DS_PLUGINS_L1 报告）。
+  Future<MarketInstallOutcome> _installDsLive(
+    List<int> bytes,
+    MarketPluginEntry entry,
+  ) async {
+    final List<DsLiveEntry> lives;
+    try {
+      lives = parseDsLiveConfig(utf8.decode(bytes));
+    } on FormatException catch (error) {
+      return MarketInstallOutcome(ok: false, message: error.message);
+    } catch (_) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '直播配置读不出来，已放弃安装',
+      );
+    }
+    final store = LiveSubscriptionStore.instance;
+    final subIds = <String>[];
+    var fetched = 0;
+    for (final live in lives) {
+      var content = '';
+      try {
+        content = await LiveSubscriptionStore.fetchSubscriptionText(live.url);
+        if (content.trim().isNotEmpty) fetched++;
+      } catch (_) {
+        // 拉不到不整单失败：订阅先建上，直播页刷新会重拉。
+      }
+      final sub = await store.addUrlSubscription(
+        name: live.name.isEmpty ? entry.name : live.name,
+        url: live.url,
+        epg: live.epg,
+        content: content,
+      );
+      subIds.add(sub.id);
+    }
+    await _recordDsInstall(entry, {'kind': 'live', 'subIds': subIds});
+    return MarketInstallOutcome(
+      ok: true,
+      message: fetched == lives.length
+          ? '已添加 ${lives.length} 条直播订阅，去直播页就能看'
+          : '已添加 ${lives.length} 条直播订阅（个别内容稍后刷新拉取）',
+      addedSites: lives.length,
+    );
+  }
+
+  /// DS-3 游戏资源包：解压落共享目录 dsplayer/（落点是包内
+  /// source.json 的 target/desc 定版，见 ds_packages.dart）。
+  /// 写共享目录要全部文件访问权限，没有先跳设置页请用户开。
+  Future<MarketInstallOutcome> _installDsResource(
+    List<int> bytes,
+    MarketPluginEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    final hasAccess = await (dsAllFilesAccessForTest?.call() ??
+        PublicFolder.hasAllFilesAccess());
+    if (!hasAccess) {
+      await (dsRequestAccessForTest?.call() ??
+          PublicFolder.requestAllFilesAccess());
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '游戏文件要放进共享目录，需要先开「全部文件访问」权限；'
+            '已打开设置页，开好后回来再点安装',
+      );
+    }
+    final root = await (dsPublicRootForTest?.call() ??
+        PublicFolder.publicRoot());
+    final dsRoot = Directory('$root/dsplayer');
+    onProgress?.call(0.8, '正在释放游戏文件…');
+    try {
+      final result = await extractDsResourcePack(
+        bytes,
+        dsRoot,
+        pluginId: entry.pluginId,
+      );
+      await _recordDsInstall(entry, {
+        'kind': 'resource',
+        'topDirs': result.topDirs,
+        'manifest': result.manifestName,
+        'fileCount': result.fileCount,
+      });
+      return MarketInstallOutcome(
+        ok: true,
+        message: '已把 ${result.fileCount} 个游戏文件放到共享目录 '
+            'dsplayer/game/，用模拟器打开就能玩',
+        addedSites: result.fileCount,
+      );
+    } on FormatException catch (error) {
+      return MarketInstallOutcome(ok: false, message: error.message);
+    } catch (error) {
+      return MarketInstallOutcome(ok: false, message: '安装失败：$error');
+    }
+  }
+
+  /// DS 条目卸载：按台账 kind 分——apk 只删记录（应用本体归系统
+  /// 卸载）、live 删加进来的订阅、资源包删落盘目录。
+  Future<MarketInstallOutcome?> _uninstallDsEntry(
+    MarketPluginEntry entry,
+  ) async {
+    final ledger = await _dsLedger();
+    final record = ledger[entry.pluginId];
+    if (record == null) return null;
+    final kind = '${record['kind'] ?? ''}';
+    ledger.remove(entry.pluginId);
+    if (kind == 'live') {
+      final store = LiveSubscriptionStore.instance;
+      await store.load();
+      for (final raw in record['subIds'] as List? ?? const []) {
+        await store.remove('$raw');
+      }
+      await _writeDsLedger(ledger);
+      return MarketInstallOutcome(
+        ok: true,
+        message: '已卸载「${entry.name}」，加进来的直播订阅已移除',
+      );
+    }
+    if (kind == 'resource') {
+      final root = await (dsPublicRootForTest?.call() ??
+          PublicFolder.publicRoot());
+      for (final raw in record['topDirs'] as List? ?? const []) {
+        final rel = '$raw';
+        // 台账里的目录来自自家解压记录，仍逐段验一遍才删，
+        // 防台账损坏时误删共享目录其它东西。
+        if (safeZipSegments(rel) == null || rel.isEmpty) continue;
+        final dir = Directory('$root/dsplayer/$rel');
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
+      final manifest = '${record['manifest'] ?? ''}';
+      if (manifest.isNotEmpty && !manifest.contains('/')) {
+        final file = File('$root/dsplayer/$manifest');
+        if (await file.exists()) await file.delete();
+      }
+      await _writeDsLedger(ledger);
+      return MarketInstallOutcome(
+        ok: true,
+        message: '已卸载「${entry.name}」，落盘的游戏文件已清掉',
+      );
+    }
+    // apk（及其它未知 kind）：只删台账记录。
+    await _writeDsLedger(ledger);
+    return MarketInstallOutcome(
+      ok: true,
+      message: '已移除「${entry.name}」的安装记录（应用本身请在系统设置里卸载）',
+    );
+  }
+
   ContentType _contentTypeOf(String zone) => switch (zone) {
     'novel' => ContentType.novel,
     'comic' => ContentType.comic,
@@ -471,7 +806,12 @@ class PluginMarketStore {
   }
 
   /// 卸载：把装进来的站点从站点表里摘掉（站点按插件前缀登记）。
+  /// DS 条目先走台账卸载（见 [_uninstallDsEntry]）。
   Future<MarketInstallOutcome> uninstall(MarketPluginEntry entry) async {
+    if (entry.entryType.isNotEmpty) {
+      final dsOutcome = await _uninstallDsEntry(entry);
+      if (dsOutcome != null) return dsOutcome;
+    }
     final registry = SourceRegistry.instance;
     await registry.load();
     final removed = <String>[];
