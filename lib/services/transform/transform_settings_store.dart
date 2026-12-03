@@ -81,6 +81,24 @@ class TransformSettingsStore {
   Future<Map<String, dynamic>> snapshotOf(String namespace) =>
       _load(namespace);
 
+  /// 出厂默认回填（S5）：当前账里缺的默认键补上、已有的值一概
+  /// 不动。[switchTo] 只在账文件不存在时整本种账；账已存在但
+  /// 缺新版包清单新增的默认键时（老用户升级），靠这里补齐——
+  /// 「首次变身按出厂默认起步」对缺键同样成立，用户改过的值
+  /// 永远优先。
+  Future<void> backfillDefaults(Map<String, dynamic> defaults) async {
+    if (defaults.isEmpty) return;
+    final values = await _active();
+    var changed = false;
+    for (final entry in defaults.entries) {
+      if (!values.containsKey(entry.key)) {
+        values[entry.key] = entry.value;
+        changed = true;
+      }
+    }
+    if (changed) await _save(_activeNamespace, values);
+  }
+
   /// 切生效账：目标账不存在时以包清单的出厂默认值种账；存在则
   /// 原样用它自己的值。返回切过去后的整本账。
   Future<Map<String, dynamic>> switchTo(TransformSettingsSpec spec) async {

@@ -8,9 +8,9 @@
 library;
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_preferences.dart';
+import 'transform/settings_account.dart';
 
 /// 屏显设置（SPEC M10）：时间/网速/进度/标题四个开关 + 字号步进。
 class PlayerOsdSettings {
@@ -141,6 +141,10 @@ class SubtitleStyleSettings {
 class PlayerMenuPreferences {
   PlayerMenuPreferences._();
 
+  /// 持久化后端＝设置当前账（S5）：内置态即本机偏好存储、
+  /// 变身态即包账，键名与口径不变（见 settings_account.dart）。
+  static SettingsValueStore get _store => SettingsAccountHub.instance.current;
+
   static const _osdShowTimeKey = 'player_osd_show_time';
   static const _osdShowSpeedKey = 'player_osd_show_speed';
   static const _osdShowResolutionKey = 'player_osd_show_resolution';
@@ -173,23 +177,24 @@ class PlayerMenuPreferences {
     if (_loaded) return;
     _loaded = true;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _store;
       osd.value = PlayerOsdSettings(
-        showTime: prefs.getBool(_osdShowTimeKey) ?? true,
-        showSpeed: prefs.getBool(_osdShowSpeedKey) ?? true,
-        showResolution: prefs.getBool(_osdShowResolutionKey) ?? true,
-        showTitle: prefs.getBool(_osdShowTitleKey) ?? true,
-        fontSize: (prefs.getInt(_osdFontSizeKey) ?? 12).clamp(8, 20),
+        showTime: await prefs.getBool(_osdShowTimeKey) ?? true,
+        showSpeed: await prefs.getBool(_osdShowSpeedKey) ?? true,
+        showResolution: await prefs.getBool(_osdShowResolutionKey) ?? true,
+        showTitle: await prefs.getBool(_osdShowTitleKey) ?? true,
+        fontSize: (await prefs.getInt(_osdFontSizeKey) ?? 12).clamp(8, 20),
       );
+      final savedProgressMode = await prefs.getString(_progressModeKey);
       progressMode.value = PersistentProgressMode.values.firstWhere(
-        (mode) => mode.name == prefs.getString(_progressModeKey),
+        (mode) => mode.name == savedProgressMode,
         orElse: () => PersistentProgressMode.auto,
       );
-      final savedBoost = prefs.getDouble(_boostRateKey);
+      final savedBoost = await prefs.getDouble(_boostRateKey);
       boostRate.value = savedBoost != null && boostRates.contains(savedBoost)
           ? savedBoost
           : 3;
-      final savedOrder = prefs.getString(_playOrderKey);
+      final savedOrder = await prefs.getString(_playOrderKey);
       if (savedOrder != null) {
         playOrder.value = PlayOrderMode.values.firstWhere(
           (mode) => mode.name == savedOrder,
@@ -205,10 +210,13 @@ class PlayerMenuPreferences {
             : PlayOrderMode.stopAtEnd;
       }
       subtitleStyle.value = SubtitleStyleSettings(
-        fontScale: (prefs.getDouble(_subtitleFontScaleKey) ?? 1).clamp(0.5, 2),
-        colorIndex: (prefs.getInt(_subtitleColorKey) ?? 0).clamp(0, 2),
-        positionTop: prefs.getBool(_subtitlePositionTopKey) ?? false,
-        stroke: prefs.getBool(_subtitleStrokeKey) ?? true,
+        fontScale: (await prefs.getDouble(_subtitleFontScaleKey) ?? 1).clamp(
+          0.5,
+          2,
+        ),
+        colorIndex: (await prefs.getInt(_subtitleColorKey) ?? 0).clamp(0, 2),
+        positionTop: await prefs.getBool(_subtitlePositionTopKey) ?? false,
+        stroke: await prefs.getBool(_subtitleStrokeKey) ?? true,
       );
     } catch (_) {
       // 读盘失败保持默认值。
@@ -229,7 +237,7 @@ class PlayerMenuPreferences {
   static Future<void> setOsd(PlayerOsdSettings value) async {
     osd.value = value;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _store;
       await prefs.setBool(_osdShowTimeKey, value.showTime);
       await prefs.setBool(_osdShowSpeedKey, value.showSpeed);
       await prefs.setBool(_osdShowResolutionKey, value.showResolution);
@@ -243,16 +251,14 @@ class PlayerMenuPreferences {
   static Future<void> setProgressMode(PersistentProgressMode value) async {
     progressMode.value = value;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_progressModeKey, value.name);
+      await _store.setString(_progressModeKey, value.name);
     } catch (_) {}
   }
 
   static Future<void> setBoostRate(double value) async {
     boostRate.value = boostRates.contains(value) ? value : 3;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_boostRateKey, boostRate.value);
+      await _store.setDouble(_boostRateKey, boostRate.value);
     } catch (_) {}
   }
 
@@ -262,20 +268,27 @@ class PlayerMenuPreferences {
     // 不会和新口径打架（自动连播 = 顺序为 autoNext）。
     _syncLegacyAutoAdvance(value == PlayOrderMode.autoNext);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_playOrderKey, value.name);
+      await _store.setString(_playOrderKey, value.name);
     } catch (_) {}
   }
 
   static Future<void> setSubtitleStyle(SubtitleStyleSettings value) async {
     subtitleStyle.value = value;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _store;
       await prefs.setDouble(_subtitleFontScaleKey, value.fontScale);
       await prefs.setInt(_subtitleColorKey, value.colorIndex);
       await prefs.setBool(_subtitlePositionTopKey, value.positionTop);
       await prefs.setBool(_subtitleStrokeKey, value.stroke);
     } catch (_) {}
+  }
+
+  /// 切账重读（S5 当前账层登记的消费方回调）：复位到默认值后按
+  /// 当前账重新 loadAll——切包后屏显/进度/倍速/顺序/字幕样式都
+  /// 必须来自新账。
+  static Future<void> reloadForAccountSwitch() async {
+    resetForTest();
+    await loadAll();
   }
 }
 

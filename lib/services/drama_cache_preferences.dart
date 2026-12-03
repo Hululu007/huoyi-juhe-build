@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import 'transform/settings_account.dart';
 
 import '../models/media_item.dart';
 
@@ -69,16 +70,24 @@ class DramaCachePreferences {
     if (_loaded) return;
     _loaded = true;
     try {
-      final sp = await SharedPreferences.getInstance();
-      final stored = sp.getInt(_aheadKey);
+      // 持久化后端＝设置当前账（S5）：下载画质上限是对表①类，
+      // 与同类的提前缓存/Wi-Fi 项同存同账（键名不变）。
+      final sp = SettingsAccountHub.instance.current;
+      final stored = await sp.getInt(_aheadKey);
       ahead.value = stored == null
           ? defaultAhead
           : stored.clamp(0, 50);
-      wifiOnly.value = sp.getBool(_wifiOnlyKey) ?? true;
-      downloadHeight.value = sp.getInt(_heightKey) ?? 0;
+      wifiOnly.value = await sp.getBool(_wifiOnlyKey) ?? true;
+      downloadHeight.value = await sp.getInt(_heightKey) ?? 0;
     } catch (_) {
       // 偏好读不出来就用默认值：自动缓存错过的只是便利，不影响播放。
     }
+  }
+
+  /// 切账重读（S5 当前账层登记的消费方回调）。
+  Future<void> reloadForAccountSwitch() async {
+    resetForTest();
+    await load();
   }
 
   Future<void> setAhead(int value) async {
@@ -86,8 +95,7 @@ class DramaCachePreferences {
     if (ahead.value == next) return;
     ahead.value = next;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setInt(_aheadKey, next);
+      await SettingsAccountHub.instance.current.setInt(_aheadKey, next);
     } catch (_) {
       // 存不下去只影响下次启动的默认值。
     }
@@ -97,8 +105,7 @@ class DramaCachePreferences {
     if (wifiOnly.value == value) return;
     wifiOnly.value = value;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setBool(_wifiOnlyKey, value);
+      await SettingsAccountHub.instance.current.setBool(_wifiOnlyKey, value);
     } catch (_) {}
   }
 
@@ -106,8 +113,7 @@ class DramaCachePreferences {
     if (downloadHeight.value == value) return;
     downloadHeight.value = value;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setInt(_heightKey, value);
+      await SettingsAccountHub.instance.current.setInt(_heightKey, value);
     } catch (_) {}
   }
 

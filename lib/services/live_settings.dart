@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'live_sleep_timer.dart';
+import 'transform/settings_account.dart';
 
 /// 直播设置（第 4 包）：只存直播独立的那部分偏好——睡眠定时
 /// 默认时长。解码模式不另立直播专用键：设置页的直播分类里
@@ -21,7 +21,9 @@ class LiveSettingsStore extends ChangeNotifier {
   static const _sleepKey = 'juhe_live_sleep_minutes';
 
   /// 可选档位（分钟）：0 = 关闭。设置页单选与这里同表。
-  static const sleepOptions = <int>[0, 15, 30, 60];
+  /// 90 档是 S5 对表火蚁直播睡眠（其档位含 90）时补的：包账里
+  /// 存了 90 的话本壳也要认，不许读回时被钳回 0。
+  static const sleepOptions = <int>[0, 15, 30, 60, 90];
 
   int _sleepDefaultMinutes = 0;
   bool _loaded = false;
@@ -41,13 +43,20 @@ class LiveSettingsStore extends ChangeNotifier {
     if (_loaded) return;
     _loaded = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      final saved = preferences.getInt(_sleepKey) ?? 0;
+      // 持久化后端＝设置当前账（S5）：变身态读包账里的睡眠默认。
+      final saved =
+          await SettingsAccountHub.instance.current.getInt(_sleepKey) ?? 0;
       _sleepDefaultMinutes = sleepOptions.contains(saved) ? saved : 0;
     } catch (_) {
       _sleepDefaultMinutes = 0;
     }
     notifyListeners();
+  }
+
+  /// 切账重读（S5 当前账层登记的消费方回调）。
+  Future<void> reloadForAccountSwitch() async {
+    resetForTest();
+    await load();
   }
 
   Future<void> setSleepDefaultMinutes(int minutes) async {
@@ -59,8 +68,7 @@ class LiveSettingsStore extends ChangeNotifier {
     }
     _sleepDefaultMinutes = value;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setInt(_sleepKey, value);
+      await SettingsAccountHub.instance.current.setInt(_sleepKey, value);
     } catch (_) {
       // 落盘失败不掀设置页：内存值已改，本次运行内生效。
     }

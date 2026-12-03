@@ -16,6 +16,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/transform/settings_account.dart';
+
 /// 刮削设置（不可变值对象；改值走 [copyWith] 或设置页）。
 class PanScrapeSettings {
   const PanScrapeSettings({
@@ -441,19 +443,48 @@ abstract final class PanScrapeDefaults {
   );
 }
 
-/// 设置存取：SharedPreferences 单键 JSON，存全量覆盖档。
+/// 设置存取：单键 JSON 全量覆盖档。默认走设置当前账（S5）——
+/// 内置态即本机偏好存储、变身态即包账，键名不变；刮削设置里
+/// 对表①类的字段（自动刮削/整理/成人链/封面升级/归档/站点与
+/// 分类启停/链与字段优先级/并发/缓存 TTL/TMDB 语言）都随这本
+/// 账走。显式传 prefsProvider 的调用方（测试缝）仍走原路。
 class PanScrapeSettingsStore {
   PanScrapeSettingsStore({Future<SharedPreferences> Function()? prefsProvider})
-    : _prefsProvider = prefsProvider ?? SharedPreferences.getInstance;
+    // 接缝参数名是公开口径，私有字段名有意不同，不用初始化形参。
+    : _prefsProvider = prefsProvider; // ignore: prefer_initializing_formals
 
   static const String storageKey = 'fanren_pan_scrape_settings_v1';
 
-  final Future<SharedPreferences> Function() _prefsProvider;
+  final Future<SharedPreferences> Function()? _prefsProvider;
+
+  Future<String?> _readRaw() async {
+    final provider = _prefsProvider;
+    if (provider != null) return (await provider()).getString(storageKey);
+    return SettingsAccountHub.instance.current.getString(storageKey);
+  }
+
+  Future<void> _writeRaw(String? value) async {
+    final provider = _prefsProvider;
+    if (provider != null) {
+      final prefs = await provider();
+      if (value == null) {
+        await prefs.remove(storageKey);
+      } else {
+        await prefs.setString(storageKey, value);
+      }
+      return;
+    }
+    final account = SettingsAccountHub.instance.current;
+    if (value == null) {
+      await account.remove(storageKey);
+    } else {
+      await account.setString(storageKey, value);
+    }
+  }
 
   Future<PanScrapeSettings> load() async {
     try {
-      final prefs = await _prefsProvider();
-      final raw = prefs.getString(storageKey);
+      final raw = await _readRaw();
       if (raw == null || raw.isEmpty) return PanScrapeDefaults.settings;
       final json = jsonDecode(raw);
       if (json is! Map<String, dynamic>) return PanScrapeDefaults.settings;
@@ -467,12 +498,10 @@ class PanScrapeSettingsStore {
   }
 
   Future<void> save(PanScrapeSettings settings) async {
-    final prefs = await _prefsProvider();
-    await prefs.setString(storageKey, jsonEncode(settings.toJson()));
+    await _writeRaw(jsonEncode(settings.toJson()));
   }
 
   Future<void> reset() async {
-    final prefs = await _prefsProvider();
-    await prefs.remove(storageKey);
+    await _writeRaw(null);
   }
 }
