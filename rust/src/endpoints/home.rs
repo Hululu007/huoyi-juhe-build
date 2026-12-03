@@ -5,7 +5,7 @@
 use futures::future::BoxFuture;
 use serde_json::Value;
 
-use crate::endpoints::base::HOST_FQNOVEL;
+use crate::endpoints::base::{HOST_FQNOVEL, HOST_FQNOVELA};
 use crate::endpoints::base::{dragon_read_headers, Upstream, UpstreamMode, UpstreamRequestSpec};
 use crate::endpoints::session::{record_device_session, session_id_from_response};
 use crate::endpoints::util::{default_val, raw_json};
@@ -15,6 +15,7 @@ use crate::error::{ApiError, ApiResult};
 const HOMEPAGE_RECOMMEND_PATH: &str = "/reading/bookapi/bookmall/tab/v";
 const SERIES_FEED_PATH: &str = "/reading/bookapi/bookmall/cell/change/v";
 const SERIES_RELATED_PATH: &str = "/reading/bookapi/plan/v";
+const UGC_FEED_PATH: &str = "/reading/ugc/feed/cell_data/v";
 
 /// Go's `reading724Params` (content_util.go), in `Params` form.
 pub(crate) fn reading724_params() -> Params {
@@ -288,6 +289,56 @@ fn series_feed<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<
             mode: UpstreamMode::DeviceSigned,
             host: HOST_FQNOVEL.to_string(),
             path: SERIES_FEED_PATH.to_string(),
+            params: p.to_pairs(),
+            headers: dragon_read_headers(),
+            pin_device: params.get_str(INTERNAL_DEVICE_PIN_KEY),
+            ..Default::default()
+        };
+
+        let (raw, dev) = Upstream::new(ctx.up.clone()).raw_with_device(&spec).await?;
+        if !dev.device_id.is_empty() {
+            let opened = session_id_from_response(&raw);
+            if !opened.is_empty() {
+                record_device_session(&opened, &dev.device_id);
+            }
+            if !session_id.is_empty() {
+                record_device_session(&session_id, &dev.device_id);
+            }
+        }
+        raw_json(&raw)
+    })
+}
+
+/// 短故事（UGC）信息流请求参数：`reading724Params` 底袋 + 分页游标。
+///
+/// 游标口径与壳侧契约一致（Dart `UgcStoryPage.fromPayload`）：`offset`
+/// 缺省 "0"；`session_id` 只在调用方带了非空值时才发——首屏不合成，
+/// 会话由服务端在回包 `data.session_id` 里下发，后续页原样带回。
+fn ugc_feed_params(offset: &str, session_id: &str) -> Params {
+    let mut p = reading724_params();
+    p.set("offset", offset);
+    if !session_id.is_empty() {
+        p.set("session_id", session_id);
+    }
+    p
+}
+
+/// 番茄短故事信息流：官方 `/reading/ugc/feed/cell_data/v`。
+///
+/// 回包原样透传（`data.cell_view.cell_data` + `next_offset` / `has_more` /
+/// `session_id`），分页游标的解析与推进全在壳侧，芯不合成、不改写。
+/// 宿主取上游成品芯里这条路径的完整地址（api5-normal-sinfonlinea），
+/// 与书城流同为 DeviceSigned + 设备会话登记口径。
+fn ugc_stories<'a>(ctx: &'a Ctx, params: &'a Params) -> BoxFuture<'a, ApiResult<Value>> {
+    Box::pin(async move {
+        let offset = default_val(&params.get_str("offset"), "0");
+        let session_id = params.get_str("session_id");
+        let p = ugc_feed_params(&offset, &session_id);
+
+        let spec = UpstreamRequestSpec {
+            mode: UpstreamMode::DeviceSigned,
+            host: HOST_FQNOVELA.to_string(),
+            path: UGC_FEED_PATH.to_string(),
             params: p.to_pairs(),
             headers: dragon_read_headers(),
             pin_device: params.get_str(INTERNAL_DEVICE_PIN_KEY),
@@ -629,6 +680,7 @@ pub fn register(s: &mut Server) {
     s.add_route("homepage_recommend", homepage_recommend);
     s.add_route("channel_tabs", channel_tabs);
     s.add_route("series_feed", series_feed);
+    s.add_route("ugc_stories", ugc_stories);
     s.add_route("series_related", series_related);
     s.add_route("fanqie_video_plan", fanqie_video_plan);
     s.add_route("fanqie_video_feed", fanqie_video_feed);
@@ -667,6 +719,23 @@ mod tests {
         ]));
         assert_eq!(tab_index, "5");
         assert_eq!(last_tab_index, "0");
+    }
+
+    #[test]
+    fn ugc_feed_first_page_omits_session_id() {
+        // 首屏不合成会话：session_id 不带，回包下发后才有。
+        let p = super::ugc_feed_params("0", "");
+        assert_eq!(p.get_str("offset"), "0");
+        assert!(p.get_str("session_id").is_empty());
+    }
+
+    #[test]
+    fn ugc_feed_forwards_the_server_cursor_verbatim() {
+        // 后续页的 offset / session_id 都是上一页回包给的，原样带回，
+        // 芯不推进、不改写（推进逻辑在壳侧 provider）。
+        let p = super::ugc_feed_params("40", "sess-abc");
+        assert_eq!(p.get_str("offset"), "40");
+        assert_eq!(p.get_str("session_id"), "sess-abc");
     }
 
     #[test]
