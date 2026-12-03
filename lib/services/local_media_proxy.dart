@@ -850,10 +850,19 @@ class LocalMediaProxy {
         // 本代理 /r/ 会话透传——去广告永不阻断播放。透传地址经
         // _fixadPassthroughUrl 现场建会话（不走 register 的 HLS
         // 探测：降级路径不容多等一轮上游往返）。
-        await FixAdService.instance.handle(
-          request,
-          passthroughUrlFor: _fixadPassthroughUrl,
-        );
+        // 关响应归宿主分发层（原版 DS 网关同契约）：FixAdService
+        // 的 200/400 路径只写不清尾、302 路径靠 redirect 自带
+        // 关闭，故此处 finally 统一收尾——每条路径恰好关一次
+        // （redirect 后再 close 经 dart:io 语义实证为无害空操作），
+        // 异常路径也不漏关。
+        try {
+          await FixAdService.instance.handle(
+            request,
+            passthroughUrlFor: _fixadPassthroughUrl,
+          );
+        } finally {
+          await request.response.close();
+        }
         return;
       }
       if (segments.length < 2) {
