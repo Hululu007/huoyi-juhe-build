@@ -35,15 +35,37 @@ import 'settings_category_page.dart';
 import 'source_management_page.dart';
 import 'system_tts_settings_page.dart';
 import 'text_replacement_page.dart';
+import 'huoyi_settings_page.dart';
 import 'transform_pack_page.dart';
+import '../services/transform/transform_manager.dart';
 import '../services/transform/transform_runtime.dart';
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
 import '../widgets/xp/xp_dialog_shell.dart';
 
 /// Settings home: a list of category entries (PiliPlus multi-level
 /// navigation). Each category opens its own CommonSetting-style page.
+///
+/// S5：变身包生效时多出一类「火蚁设置」——它的出现本身就是当前
+/// 设置账的呈现（设置页读写的是火蚁账）；恢复内置即消失、回到
+/// 内置账。分类表随变身状态重建，故本页只做一层监听转发。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TransformState>(
+      valueListenable: TransformRuntime.instance.stateListenable,
+      builder: (context, state, _) =>
+          _SettingsPageBody(transformed: state.isTransformed),
+    );
+  }
+}
+
+class _SettingsPageBody extends StatelessWidget {
+  const _SettingsPageBody({required this.transformed});
+
+  /// 当前是否变身态（决定「火蚁设置」分类是否出现）。
+  final bool transformed;
 
   @override
   Widget build(BuildContext context) {
@@ -292,6 +314,13 @@ class SettingsPage extends StatelessWidget {
       ),
     ];
 
+    if (transformed) {
+      final transformIndex = categories.indexWhere(
+        (c) => c.title == '变身包',
+      );
+      categories.insert(transformIndex + 1, _huoyiCategory());
+    }
+
     return SettingsScaffold(
       title: '设置',
       body: isWindowsDesktop
@@ -315,6 +344,16 @@ class SettingsPage extends StatelessWidget {
             ),
     );
   }
+
+  /// 「火蚁设置」分类（S5）：只在变身态出现，落点是火蚁设置页
+  /// （对表①/②类的控件面，读写走火蚁账）。
+  SettingsCategory _huoyiCategory() => SettingsCategory(
+    icon: LucideIcons.flame,
+    title: '火蚁设置',
+    subtitle: '当前设置账：火蚁（与内置分开保存）',
+    pageBuilder: (_) => const HuoyiSettingsPage(),
+    items: const [],
+  );
 
   static void _openCategory(BuildContext context, SettingsCategory cat) {
     final pageBuilder = cat.pageBuilder;
