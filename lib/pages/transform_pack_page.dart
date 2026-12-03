@@ -4,12 +4,14 @@ import '../services/transform/huoyi_pack.dart';
 import '../services/transform/transform_manager.dart';
 import '../services/transform/transform_pack.dart';
 
-/// 变身包页（骨架）：列已知包、显示当前变身状态、应用/恢复内置。
+/// 变身包页：列已知包、显示当前变身状态、应用/恢复内置。
 ///
-/// 本批只落切换机制的门面：内核段要芯文件（市场下载/本地导入，
-/// 后续段接）、界面全套复刻按对差清单分段——页面如实标注每包的
-/// 构成与未落段，不许把骨架写成已全变。设置页入口接线在叠栈时
-/// 补一笔（settings_page.dart 现由导入核心批 B 占用，避让）。
+/// 已落段：切换编排与四段账（S1）、内核动态（Moyi 传输＋账本
+/// 选芯，S2）、界面段（桌面首页＋霓虹主题＋XP 开机屏＋包账
+/// 底栏，S3）、设置页入口（本页即从设置「变身包」分类与桌面
+/// 入口到达）。未落段如实记：市场已装分账存储（S4）、包设置
+/// 项逐项接入（S5）、子生态（S6）。内核段要芯文件（市场下载/
+/// 本地导入），无芯应用时内核段待送芯后才生效（见应用提示）。
 class TransformPackPage extends StatelessWidget {
   const TransformPackPage({super.key, required this.manager});
 

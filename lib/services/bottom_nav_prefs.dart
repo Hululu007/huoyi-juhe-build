@@ -74,8 +74,22 @@ List<String> visibleBottomNavIds(BottomNavState state) => <String>[
     if (!state.hidden.contains(id)) id,
 ];
 
+/// 底栏页签存取接口：壳层与管理页只认这套面，落盘介质由实现
+/// 决定——内置形态是 [BottomNavPrefs]（SharedPreferences），变身
+/// 包形态是变身设置账的实现（transform/pack_bottom_nav.dart），
+/// 两本账互不串（S3 界面段：底栏可编辑的存取随包走包账）。
+abstract class BottomNavStore implements Listenable {
+  BottomNavState get state;
+  List<String> get visibleIds;
+  Future<BottomNavState> load();
+  Future<void> move(String id, int newVisibleIndex);
+  Future<bool> hide(String id);
+  Future<void> restore(String id);
+  Future<void> reset();
+}
+
 /// 底部导航偏好单例：每次变更先落盘再通知监听者。
-class BottomNavPrefs extends ChangeNotifier {
+class BottomNavPrefs extends ChangeNotifier implements BottomNavStore {
   BottomNavPrefs({Future<SharedPreferences> Function()? prefsFactory})
     : _prefsFactory = prefsFactory ?? SharedPreferences.getInstance;
 
@@ -86,12 +100,15 @@ class BottomNavPrefs extends ChangeNotifier {
   BottomNavState _state = BottomNavState.defaults;
   bool _loaded = false;
 
+  @override
   BottomNavState get state => _state;
   bool get loaded => _loaded;
 
+  @override
   List<String> get visibleIds => visibleBottomNavIds(_state);
 
   /// 读盘规整状态；重复调用安全（已加载直接返回当前状态）。
+  @override
   Future<BottomNavState> load() async {
     if (_loaded) return _state;
     final prefs = await _prefsFactory();
@@ -117,6 +134,7 @@ class BottomNavPrefs extends ChangeNotifier {
   /// 在可见序列里把 [id] 移到 [newVisibleIndex]：合并回全量
   /// order 时隐藏 id 占住原来的槽位、相对位置不变，可见槽位按
   /// 移动后的可见序列依次填回。
+  @override
   Future<void> move(String id, int newVisibleIndex) async {
     final visible = visibleIds;
     final from = visible.indexOf(id);
@@ -139,6 +157,7 @@ class BottomNavPrefs extends ChangeNotifier {
 
   /// 隐藏页签。[id] 是最后一个可见页签时守卫拦下：返回 false
   /// 且不落盘、不改状态。
+  @override
   Future<bool> hide(String id) async {
     final visible = visibleIds;
     if (!visible.contains(id)) return false;
@@ -153,6 +172,7 @@ class BottomNavPrefs extends ChangeNotifier {
   }
 
   /// 恢复页签：从隐藏集移除，回到它在 order 里的原位置。
+  @override
   Future<void> restore(String id) async {
     if (!_state.hidden.contains(id)) return;
     _state = BottomNavState(
@@ -164,6 +184,7 @@ class BottomNavPrefs extends ChangeNotifier {
   }
 
   /// 恢复默认布局：清掉两个键，状态回默认。
+  @override
   Future<void> reset() async {
     final prefs = await _prefsFactory();
     await prefs.remove(kBottomNavOrderKey);
