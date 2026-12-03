@@ -97,6 +97,14 @@
                 <data android:mimeType="application/java-archive"/>
             </intent-filter>
         </activity>
+        <!-- 核心库导入「立即重启生效」交接：独立进程保活，杀主进程后拉起主界面。 -->
+        <activity
+            android:name=".CoreRestartActivity"
+            android:exported="false"
+            android:process=":core_restart"
+            android:taskAffinity="${applicationId}.core_restart"
+            android:excludeFromRecents="true"
+            android:theme="@style/LaunchTheme"/>
         <!-- 软件内更新（B8）：把应用支持目录里的新版安装包以 content URI
              交给系统安装器，authority 与 AppUpdatePlugin 里拼的一致。 -->
         <provider

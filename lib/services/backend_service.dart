@@ -298,8 +298,11 @@ class BackendService {
         }
       }
 
+      final importedStartup =
+          _transport is RustBackendTransport &&
+          CoreLibraryManager.instance.startupUsesImportedCore;
       final ok = await _waitHealthy(
-        _startupRemaining(clock),
+        _healthCheckBudget(clock, importedStartup: importedStartup),
         generation,
         clock,
       );
@@ -315,24 +318,46 @@ class BackendService {
       }
       _running = true;
       // 这一程用的若是导入核心，健康检查过了才算它真的能跑；
-      // 没过就走不到这里，下次启动会自动退回内置核心。
+      // 没过就走不到这里，下次启动会自动退回内置核心。只有真加载了
+      // 导入核心的 Rust 传输才可标健康，其他传输不代标。
       final coreLibrary = CoreLibraryManager.instance;
-      if (coreLibrary.startupUsesImportedCore) {
+      if (_transport is RustBackendTransport &&
+          coreLibrary.startupUsesImportedCore) {
         await coreLibrary.markStartupHealthy();
         _log('imported core passed health check');
       }
       _log('backend healthy');
-    } catch (e) {
+    } catch (e, stack) {
       final ownsGeneration = _generation == generation;
       if (ownsGeneration) {
-        ++_generation;
         _running = false;
         _log('start error: $e');
       }
       if (_coreStarted && _coreGeneration == generation) {
         await _stopRunningBackend();
       }
-      rethrow;
+      Object failure = e;
+      StackTrace failureStack = stack;
+      final transport = _transport;
+      if (ownsGeneration &&
+          clock.elapsed < startupTimeout &&
+          transport is RustBackendTransport) {
+        try {
+          if (await transport.fallbackToBundledCore() &&
+              _generation == generation &&
+              clock.elapsed < startupTimeout) {
+            _log('imported core failed startup; retrying bundled core');
+            await _startInternal(generation, clock, null);
+            return;
+          }
+        } catch (fallbackError, fallbackStack) {
+          failure = fallbackError;
+          failureStack = fallbackStack;
+          _log('bundled core fallback failed: $fallbackError');
+        }
+      }
+      if (ownsGeneration) ++_generation;
+      Error.throwWithStackTrace(failure, failureStack);
     }
   }
 
@@ -522,6 +547,21 @@ class BackendService {
   Duration _startupRemaining(Stopwatch clock) {
     final remaining = startupTimeout - clock.elapsed;
     return remaining > Duration.zero ? remaining : Duration.zero;
+  }
+
+  /// Health-check budget for one startup attempt. An imported core only
+  /// gets half of what is left (capped at five seconds), so a same-launch
+  /// retry on the bundled core still has time to run when the import turns
+  /// out to be unhealthy.
+  Duration _healthCheckBudget(
+    Stopwatch clock, {
+    required bool importedStartup,
+  }) {
+    final remaining = _startupRemaining(clock);
+    if (!importedStartup || remaining <= Duration.zero) return remaining;
+    final half = Duration(microseconds: remaining.inMicroseconds ~/ 2);
+    const retryReserve = Duration(seconds: 5);
+    return half < retryReserve ? half : retryReserve;
   }
 
   /// Polls `/health` until the backend responds or [timeout] elapses.

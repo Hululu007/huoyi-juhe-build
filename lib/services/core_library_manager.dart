@@ -9,8 +9,26 @@ import 'package:file_selector/file_selector.dart';
 import 'package:ffi/ffi.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../src/rust/core_interface.dart';
 import '../src/rust/frb_generated.dart';
+import '../src/rust/frb_generated_upstream.dart';
 import 'core_library_binary.dart';
+
+/// The fingerprint registry: every FRB content hash this shell knows how
+/// to drive, mapped to the interface surface that speaks it. Both values
+/// are read from the generated bindings themselves, so the registry can
+/// never drift from the bindings it gates. A core reporting any other
+/// hash is rejected as incompatible — the registry is the whole list.
+///
+/// The self-developed core is the main line; the upstream core is a
+/// compatibility option (user ruling, 2026-12-03).
+Map<int, CoreInterfaceKind> get knownCoreInterfaces => {
+  // This generated getter is the shell's own FRB contract authority.
+  // ignore: invalid_use_of_internal_member, invalid_use_of_protected_member
+  RustLib.instance.rustContentHash: CoreInterfaceKind.bundled,
+  // ignore: invalid_use_of_internal_member, invalid_use_of_protected_member
+  UpstreamRustLib.instance.rustContentHash: CoreInterfaceKind.upstream,
+};
 
 enum CoreLibrarySource { bundled, imported }
 
@@ -48,9 +66,21 @@ class CoreLibraryImportException implements Exception {
 }
 
 class CoreLibraryImportResult {
-  const CoreLibraryImportResult(this.fileName);
+  const CoreLibraryImportResult(
+    this.fileName, {
+    required this.interfaceKind,
+    required this.pendingRestart,
+  });
 
   final String fileName;
+
+  /// The interface surface the imported core speaks, as recorded in the
+  /// journal at import time.
+  final CoreInterfaceKind interfaceKind;
+
+  /// Whether the import differs from the core this process is running, so
+  /// it only takes effect on a later launch.
+  final bool pendingRestart;
 }
 
 class CoreLibraryState {
@@ -59,6 +89,7 @@ class CoreLibraryState {
     this.activeSource = CoreLibrarySource.bundled,
     this.version,
     this.importedFileName,
+    this.importedInterface,
     this.pendingRestart = false,
     this.recoveryNotice = false,
   });
@@ -67,6 +98,10 @@ class CoreLibraryState {
   final CoreLibrarySource activeSource;
   final String? version;
   final String? importedFileName;
+
+  /// Interface attribution of the selected import （自研（主）/上游（兼容）);
+  /// null while the bundled core is selected.
+  final CoreInterfaceKind? importedInterface;
   final bool pendingRestart;
   final bool recoveryNotice;
 
@@ -86,9 +121,16 @@ class CoreLibraryState {
 /// The selected import only becomes the active runtime after a fresh App
 /// process starts. This keeps FRB and desktop media on the same library for
 /// the entire lifetime of a process.
+///
+/// The platform matrix matches the upstream design (Android, Windows,
+/// Linux, macOS; iOS is static-linked and unsupported). The
+/// [targetOverride] constructor seam only exists so tests can exercise a
+/// chosen target on a host of a different platform.
 class CoreLibraryManager {
-  CoreLibraryManager({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+  CoreLibraryManager({
+    Future<Directory> Function()? supportDirectory,
+    @visibleForTesting this._targetOverride,
+  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   static final _defaultInstance = CoreLibraryManager();
   static CoreLibraryManager _instance = _defaultInstance;
@@ -104,6 +146,7 @@ class CoreLibraryManager {
   static const _androidRestartChannel = MethodChannel('fqapp/core_restart');
 
   final Future<Directory> Function() _supportDirectory;
+  final CoreLibraryTarget? _targetOverride;
   final ValueNotifier<CoreLibraryState> state = ValueNotifier(
     const CoreLibraryState(),
   );
@@ -118,6 +161,14 @@ class CoreLibraryManager {
   CoreLibraryState get currentState => state.value;
   String? get activeImportedPath => _activeImportedPath;
   bool get startupUsesImportedCore => _startupUsesImportedCore;
+
+  /// The interface surface of the core this process is starting with: the
+  /// staged import's recorded attribution, or the bundled surface when the
+  /// bundled core is in use. The runtime initializer copies this into
+  /// [CoreInterface.active] before initializing a binding.
+  CoreInterfaceKind get startupInterfaceKind => _startupUsesImportedCore
+      ? currentState.importedInterface ?? CoreInterfaceKind.bundled
+      : CoreInterfaceKind.bundled;
 
   /// Resolves the one desktop library path shared by FRB and media FFI.
   ///
@@ -135,13 +186,6 @@ class CoreLibraryManager {
       return false;
     }
   }
-
-  /// 本机对应的核心产物目标，市场按它挑文件。
-  CoreLibraryTarget get currentTarget => _currentTarget();
-
-  /// 市场下载回来的包直接按路径导入，走的是同一条校验链。
-  Future<CoreLibraryImportResult> importCorePath(String path) =>
-      importCoreFile(XFile(path));
 
   Future<void> refreshState() async {
     if (_initialized) return;
@@ -193,6 +237,14 @@ class CoreLibraryManager {
     }
   }
 
+  /// 本机对应的核心产物目标，市场按它挑文件。
+  CoreLibraryTarget get currentTarget => _currentTarget();
+
+  /// 市场下载回来的包直接按路径导入，走的是同一条校验链
+  /// （上游 12.20 市场换核入口，本线重铺时补回）。
+  Future<CoreLibraryImportResult> importCorePath(String path) =>
+      importCoreFile(XFile(path));
+
   /// Copies, validates and stages a core without changing the active runtime.
   /// The settings UI must ask the user whether to restart now or apply it on
   /// the next ordinary launch after this future succeeds.
@@ -222,7 +274,7 @@ class CoreLibraryManager {
           CoreLibraryImportFailure.permission,
         );
       }
-      _verifyFrbContract(temporary.path);
+      final interfaceKind = _verifyFrbContract(temporary.path);
 
       final finalName = 'core-import-$suffix.$extension';
       final finalFile = File('${backend.path}/$finalName');
@@ -234,6 +286,7 @@ class CoreLibraryManager {
         ..['attempting'] = false
         ..['importedFile'] = finalName
         ..['importedVersion'] = null
+        ..['interface'] = interfaceKind.name
         ..['recoveryNotice'] = false;
       try {
         await _writeState(saved);
@@ -245,7 +298,11 @@ class CoreLibraryManager {
       if (previousName != null && previousName != _activeImportedFileName) {
         await _deleteManagedFile(previousName);
       }
-      return CoreLibraryImportResult(finalName);
+      return CoreLibraryImportResult(
+        finalName,
+        interfaceKind: interfaceKind,
+        pendingRestart: finalName != _activeImportedFileName,
+      );
     } on CoreLibraryImportException {
       rethrow;
     } on CoreLibraryBinaryException catch (error) {
@@ -268,6 +325,26 @@ class CoreLibraryManager {
       }
     }
   }
+
+  /// Pre-flight contract check for a core file that has not been imported
+  /// (e.g. a market download): loads the library once and looks its FRB
+  /// content hash up in the fingerprint registry ([knownCoreInterfaces]),
+  /// returning the interface surface it speaks and throwing
+  /// [CoreLibraryImportException] with the same failure taxonomy as a real
+  /// import for an unknown fingerprint. Lets a caller reject an
+  /// incompatible core before offering it for import. Shared interface for
+  /// the future market path (inventory item C) — see [importDownloadedCore].
+  CoreInterfaceKind checkCoreContract(String path) => _verifyFrbContract(path);
+
+  /// Imports a core from an already-downloaded file (e.g. a market
+  /// download) through the exact same copy → static check → read-only →
+  /// contract check → journal chain as a user-picked file, landing in the
+  /// same journal with the same rollback protection. This is the shared
+  /// entry the future market path (inventory item C) must use: there is
+  /// deliberately no second validation, journal or rollback implementation
+  /// for downloads.
+  Future<CoreLibraryImportResult> importDownloadedCore(File stagedFile) =>
+      importCoreFile(XFile(stagedFile.path));
 
   Future<Directory> _backendDir() async {
     final existing = _backendDirectory;
@@ -423,6 +500,7 @@ class CoreLibraryManager {
             'activeVersion': decoded['activeVersion'],
           if (decoded['importedVersion'] is String)
             'importedVersion': decoded['importedVersion'],
+          if (decoded['interface'] is String) 'interface': decoded['interface'],
           'recoveryNotice': decoded['recoveryNotice'] == true,
         };
       }
@@ -484,12 +562,18 @@ class CoreLibraryManager {
           : CoreLibrarySource.imported,
       version: activeVersion,
       importedFileName: importedName,
+      importedInterface: importedName == null
+          ? null
+          : CoreInterfaceKind.values.asNameMap()[saved['interface']] ??
+                CoreInterfaceKind.bundled,
       pendingRestart: importedName != _activeImportedFileName,
       recoveryNotice: saved['recoveryNotice'] == true,
     );
   }
 
   CoreLibraryTarget _currentTarget() {
+    final override = _targetOverride;
+    if (override != null) return override;
     if (Platform.isAndroid) {
       return switch (ffi.Abi.current()) {
         ffi.Abi.androidArm => CoreLibraryTarget.androidArmv7,
@@ -535,7 +619,7 @@ class CoreLibraryManager {
     }
   }
 
-  void _verifyFrbContract(String path) {
+  CoreInterfaceKind _verifyFrbContract(String path) {
     ffi.DynamicLibrary library;
     try {
       library = ffi.DynamicLibrary.open(path);
@@ -580,14 +664,16 @@ class CoreLibraryManager {
             'frb_get_rust_content_hash',
           );
       final actual = getHash();
-      // This generated getter is the shell's own FRB contract authority.
-      // ignore: invalid_use_of_internal_member, invalid_use_of_protected_member
-      final expected = RustLib.instance.rustContentHash;
-      if (actual != expected) {
+      // Fingerprint registry gate: both registered surfaces are accepted
+      // and attributed; an unknown fingerprint is rejected with the same
+      // Chinese reason as before.
+      final kind = knownCoreInterfaces[actual];
+      if (kind == null) {
         throw const CoreLibraryImportException(
           CoreLibraryImportFailure.incompatible,
         );
       }
+      return kind;
     } on CoreLibraryImportException {
       rethrow;
     } catch (error) {
