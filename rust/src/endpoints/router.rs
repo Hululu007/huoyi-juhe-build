@@ -533,6 +533,12 @@ fn match_recommend(parts: &[&str], q: &Params) -> Option<RouteMatch> {
             params: q.clone(),
         });
     }
+    if parts[0] == "ugc-stories" {
+        return Some(RouteMatch {
+            api: "ugc_stories",
+            params: q.clone(),
+        });
+    }
     // 番茄短剧新链路：plan 种子（fanqie-plan）与 plan→cell/change 合并
     // 路由（fanqie-feed），见 endpoints/home.rs。
     if parts[0] == "fanqie-plan" {
@@ -635,4 +641,32 @@ pub async fn pin_from_session(q: &mut Params, pool: &crate::device::DevicePool) 
     let pin = super::session::device_key_from_session(&session_id, pool).await?;
     q.set(INTERNAL_DEVICE_PIN_KEY, pin.clone());
     Some(pin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_rest_path;
+    use crate::endpoints::Params;
+
+    #[test]
+    fn ugc_stories_path_routes_to_the_feed_action() {
+        let q = Params::from_pairs(vec![
+            ("offset".to_string(), "20".to_string()),
+            ("session_id".to_string(), "sess-abc".to_string()),
+        ]);
+        let m = match_rest_path("/api/v1/recommend/ugc-stories", &q)
+            .expect("ugc-stories 应命中 recommend 路由");
+        assert_eq!(m.api, "ugc_stories");
+        // 游标参数原样透传给动作，芯不合成。
+        assert_eq!(m.params.get_str("offset"), "20");
+        assert_eq!(m.params.get_str("session_id"), "sess-abc");
+    }
+
+    #[test]
+    fn ugc_stories_first_page_needs_no_params() {
+        let m = match_rest_path("/api/v1/recommend/ugc-stories", &Params::new())
+            .expect("无参首屏也应命中");
+        assert_eq!(m.api, "ugc_stories");
+        assert!(m.params.get_str("session_id").is_empty());
+    }
 }
