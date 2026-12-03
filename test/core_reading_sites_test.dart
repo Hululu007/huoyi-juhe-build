@@ -8,8 +8,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('核心阅读站：38 个，成人 20 个，类型全覆盖', (tester) async {
-    expect(coreReadingSiteIds.length, 38);
+  testWidgets('核心阅读站：37 个，成人 20 个，类型全覆盖', (tester) async {
+    expect(coreReadingSiteIds.length, 37);
     expect(coreAdultReadingSiteIds.length, 20);
     expect(coreAdultReadingSiteIds.difference(coreReadingSiteIds), isEmpty);
     for (final id in coreReadingSiteIds) {
@@ -22,7 +22,7 @@ void main() {
     }
     expect(
       coreReadingSiteIds.where((id) => coreReadingKinds[id] == 'novel').length,
-      14,
+      13,
     );
     expect(
       coreReadingSiteIds.where((id) => coreReadingKinds[id] == 'comic').length,
@@ -52,7 +52,7 @@ void main() {
     );
   });
 
-  testWidgets('核心阅读客户端工厂：38 站有客户端，未知站回空', (tester) async {
+  testWidgets('核心阅读客户端工厂：37 站有客户端，未知站回空', (tester) async {
     for (final id in coreReadingSiteIds) {
       expect(readingSiteContentClient(id), isNotNull, reason: id);
     }

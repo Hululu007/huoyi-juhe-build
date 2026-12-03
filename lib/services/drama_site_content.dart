@@ -4376,8 +4376,10 @@ class CoreReadingContentClient implements DramaSiteContentClient {
   }
 }
 
-/// 核心阅读站 id（与 Rust 阅读区路由的 site_id 一一对应）。
-/// 小说 14、漫画 11、听书 13，共 38 个（火蚁TV 内置全部；
+/// 核心阅读站 id（与 Rust 阅读区路由的 site_id 对应；ylxs 例外：
+/// 2026-12-03 按火蚁三区源修复清单摘除登记——ylxs.net 多路实证
+/// 真死，Rust 端点文件留档、本表不再列入，App 内不可达）。
+/// 小说 13、漫画 11、听书 13，共 37 个（火蚁TV 内置；
 /// 听书 13 = 原 6 站＋2026-12-02 自火蚁TV 补齐的 7 站：
 /// tingshuwang、lrts、bilibili、yuntu、bookan、asmrmoon、
 /// asmrhoney，新站一律追加在听书段末尾，不动既有站序——
@@ -4385,7 +4387,7 @@ class CoreReadingContentClient implements DramaSiteContentClient {
 const Set<String> coreReadingSiteIds = {
   // 小说
   '1000novel', '69story', 'aabook', 'buliang', 'canovel', 'cheniyo',
-  'cjg', 'h528', 'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'ylxs', 'yinse',
+  'cjg', 'h528', 'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'yinse',
   // 漫画
   '55comics', 'csmanhua', 'dongmanla', 'ho5ho', 'kmh001', 'kuaikan',
   'kxmanhua', 'mhbl', 'modu18', 'nnhanman', 'tencent',
@@ -4400,7 +4402,7 @@ const Map<String, String> coreReadingKinds = {
   '1000novel': 'novel', '69story': 'novel', 'aabook': 'novel',
   'buliang': 'novel', 'canovel': 'novel', 'cheniyo': 'novel',
   'cjg': 'novel', 'h528': 'novel', 'hwg4': 'novel', 'jywx2': 'novel',
-  'lbwen': 'novel', 'ssxxs': 'novel', 'ylxs': 'novel', 'yinse': 'novel',
+  'lbwen': 'novel', 'ssxxs': 'novel', 'yinse': 'novel',
   '55comics': 'comic', 'csmanhua': 'comic', 'dongmanla': 'comic',
   'ho5ho': 'comic', 'kmh001': 'comic', 'kuaikan': 'comic',
   'kxmanhua': 'comic', 'mhbl': 'comic', 'modu18': 'comic',
@@ -4443,7 +4445,7 @@ const Map<String, String> coreReadingSiteNames = {
   '1000novel': '🔞1000novel', '69story': '🔞69story', 'aabook': 'aabook',
   'buliang': '🔞不良小说', 'canovel': '🔞canovel', 'cheniyo': '🔞cheniyo',
   'cjg': '🔞cjg', 'h528': '🔞h528', 'hwg4': '🔞hwg4', 'jywx2': '🔞jywx2',
-  'lbwen': '🔞lbwen', 'ssxxs': '🔞ssxxs', 'ylxs': 'ylxs',
+  'lbwen': '🔞lbwen', 'ssxxs': '🔞ssxxs',
   'yinse': '🔞yinse',
   // 漫画
   '55comics': '🔞55comics', 'csmanhua': '🔞csmanhua',
