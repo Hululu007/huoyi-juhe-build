@@ -1,4 +1,4 @@
-import 'package:shared_preferences/shared_preferences.dart';
+import 'transform/settings_account.dart';
 
 /// 更多面板里「需要落盘」的那几项的官方存储语义。
 ///
@@ -45,14 +45,14 @@ class PlayerPanelPreferences {
   /// 说明）。[portrait] 参数保留只为既有调用方签名不变，不再参与
   /// 判定。
   static Future<bool> loadFillScreen({bool portrait = true}) async {
-    final preferences = await SharedPreferences.getInstance();
-    final saved = preferences.getBool(fillScreenKey);
+    // 持久化后端＝设置当前账（S5）：画面撑满是对表①类。
+    final saved =
+        await SettingsAccountHub.instance.current.getBool(fillScreenKey);
     if (saved != null) return saved;
     return true;
   }
 
   static Future<void> saveFillScreen(bool enabled) async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setBool(fillScreenKey, enabled);
+    await SettingsAccountHub.instance.current.setBool(fillScreenKey, enabled);
   }
 }

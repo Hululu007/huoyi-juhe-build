@@ -15,8 +15,9 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../services/transform/settings_account.dart';
+import '../../services/transform/transform_runtime.dart';
 import 'player_side_panel.dart';
 
 /// 官方 `danmaku_config` 五项设置的本地镜像。
@@ -36,6 +37,8 @@ class DanmakuSettings {
     this.fontWeightValue = 400,
     this.strokeWidth = 0,
     this.displayAreaPercent = 0,
+    this.massive = false,
+    this.randomColor = false,
   });
 
   /// 0..255；面板以 20..100% 呈现。
@@ -81,6 +84,16 @@ class DanmakuSettings {
   /// 显示区域百分比；0=沿用旧口径（竖屏行数/横屏密度），
   /// 非 0 时钳 10..100，轨道数按屏高 × 本值% / 行距算。
   final int displayAreaPercent;
+
+  /// 海量弹幕（S5 对表②类，火蚁 moyi_danmaku_display.massive）：
+  /// 开后竖屏行数路径的轨道上限由 4 抬到 8（火蚁 maxRows 同口径）。
+  /// 只在变身语境有入口（面板行随变身态出现），内置态恒关。
+  final bool massive;
+
+  /// 随机彩色（S5 对表②类，火蚁 moyi_danmaku_display.randomColor）：
+  /// 开后每条弹幕按其 id 稳定取色（同条同色、不逐帧闪）。
+  /// 只在变身语境有入口，内置态恒关。
+  final bool randomColor;
 
   /// 官方键之外的本地开关（官方气泡底色写死）。
   static const transparentKey = 'key_bg_transparent';
@@ -160,6 +173,8 @@ class DanmakuSettings {
     int? fontWeightValue,
     double? strokeWidth,
     int? displayAreaPercent,
+    bool? massive,
+    bool? randomColor,
   }) => DanmakuSettings(
     alpha: alpha ?? this.alpha,
     speedTier: speedTier ?? this.speedTier,
@@ -188,6 +203,8 @@ class DanmakuSettings {
     displayAreaPercent: normalizeDisplayAreaPercent(
       displayAreaPercent ?? this.displayAreaPercent,
     ),
+    massive: massive ?? this.massive,
+    randomColor: randomColor ?? this.randomColor,
   );
 
   /// 官方 `a(alpha)=(alpha*100+127)/255`：不透明度百分比。
@@ -196,51 +213,61 @@ class DanmakuSettings {
   /// 官方 `m(p)=(p*255+50)/100`：滑杆百分比 → alpha。
   static int alphaFromPercent(int percent) => (percent * 255 + 50) ~/ 100;
 
+  /// 持久化后端＝设置当前账（S5）：内置态即本机偏好存储、
+  /// 变身态即包账，键名（danmaku_config/*）不变。
+  static SettingsValueStore get _store =>
+      SettingsAccountHub.instance.current;
+
   static Future<DanmakuSettings> load() async {
-    final store = await SharedPreferences.getInstance();
-    int read(String key, int fallback) =>
-        store.getInt('$spName/$key') ?? fallback;
-    double readDouble(String key, double fallback) {
-      final value = store.get('$spName/$key');
+    final store = _store;
+    Future<int> read(String key, int fallback) async =>
+        await store.getInt('$spName/$key') ?? fallback;
+    Future<double> readDouble(String key, double fallback) async {
+      final value = await store.get('$spName/$key');
       return value is num ? value.toDouble() : fallback;
     }
 
     // 旧存档没有新键时全部回默认值，行为与扩展前一致。
     return DanmakuSettings(
-      alpha: read('key_alpha', 255).clamp(0, 255),
-      speedTier: read('key_speed', 3).clamp(1, 5),
-      lineCount: read('key_line_count', 4).clamp(1, 4),
-      lineSpaceTier: read('key_line_space', 2).clamp(1, 4),
-      sizeTier: read('key_text_size', 3).clamp(1, 5),
-      transparentBackground: store.getBool('$spName/$transparentKey') ?? false,
-      fontPercent: read('key_font_percent', 100).clamp(50, 200),
-      fullscreenFontPercent: read('key_fullscreen_font_percent', 120).clamp(
-        50,
-        250,
-      ),
+      alpha: (await read('key_alpha', 255)).clamp(0, 255),
+      speedTier: (await read('key_speed', 3)).clamp(1, 5),
+      lineCount: (await read('key_line_count', 4)).clamp(1, 4),
+      lineSpaceTier: (await read('key_line_space', 2)).clamp(1, 4),
+      sizeTier: (await read('key_text_size', 3)).clamp(1, 5),
+      transparentBackground:
+          await store.getBool('$spName/$transparentKey') ?? false,
+      fontPercent: (await read('key_font_percent', 100)).clamp(50, 200),
+      fullscreenFontPercent: (await read(
+        'key_fullscreen_font_percent',
+        120,
+      )).clamp(50, 250),
       scrollDurationSec: normalizeScrollDurationSec(
-        readDouble('key_scroll_duration_sec', 0),
+        await readDouble('key_scroll_duration_sec', 0),
       ),
-      staticDurationSec: readDouble('key_static_duration_sec', 4).clamp(
-        2.0,
-        10.0,
+      staticDurationSec: (await readDouble(
+        'key_static_duration_sec',
+        4,
+      )).clamp(2.0, 10.0),
+      lineHeightFactor: (await readDouble(
+        'key_line_height_factor',
+        1.6,
+      )).clamp(1.0, 2.5),
+      fontWeightValue: normalizeFontWeightValue(
+        await read('key_font_weight', 400),
       ),
-      lineHeightFactor: readDouble('key_line_height_factor', 1.6).clamp(
-        1.0,
-        2.5,
-      ),
-      fontWeightValue: normalizeFontWeightValue(read('key_font_weight', 400)),
       strokeWidth: normalizeStrokeWidth(
-        readDouble('key_stroke_width', 0),
+        await readDouble('key_stroke_width', 0),
       ),
       displayAreaPercent: normalizeDisplayAreaPercent(
-        read('key_display_area_percent', 0),
+        await read('key_display_area_percent', 0),
       ),
+      massive: await store.getBool('$spName/key_massive') ?? false,
+      randomColor: await store.getBool('$spName/key_random_color') ?? false,
     );
   }
 
   static Future<void> save(DanmakuSettings settings) async {
-    final store = await SharedPreferences.getInstance();
+    final store = _store;
     await store.setInt('$spName/key_alpha', settings.alpha);
     await store.setInt('$spName/key_speed', settings.speedTier);
     await store.setInt('$spName/key_line_count', settings.lineCount);
@@ -273,6 +300,8 @@ class DanmakuSettings {
       '$spName/key_display_area_percent',
       settings.displayAreaPercentClamped,
     );
+    await store.setBool('$spName/key_massive', settings.massive);
+    await store.setBool('$spName/key_random_color', settings.randomColor);
   }
 }
 
@@ -404,6 +433,27 @@ class _PlayletDanmakuSettingsPanelState
                         _update(_settings.copyWith(sizeTier: v.round() + 1)),
                   ),
                   _backgroundRow(),
+                  // S5 对表②类两项（海量弹幕/随机彩色）：本壳原无此二项，
+                  // 只在变身语境（火蚁包生效）下出现；内置态面板与
+                  // 渲染行为一字不变。
+                  if (TransformRuntime.instance.isTransformed) ...[
+                    _packToggleRow(
+                      rowKey: 'danmaku-settings-massive-row',
+                      switchKey: 'danmaku-settings-massive',
+                      label: '海量弹幕',
+                      value: _settings.massive,
+                      onChanged: (value) =>
+                          _update(_settings.copyWith(massive: value)),
+                    ),
+                    _packToggleRow(
+                      rowKey: 'danmaku-settings-random-color-row',
+                      switchKey: 'danmaku-settings-random-color',
+                      label: '随机彩色',
+                      value: _settings.randomColor,
+                      onChanged: (value) =>
+                          _update(_settings.copyWith(randomColor: value)),
+                    ),
+                  ],
                   _sliderRow(
                     key: 'danmaku-settings-display-area',
                     label: '显示区域%',
@@ -530,6 +580,33 @@ class _PlayletDanmakuSettingsPanelState
   DanmakuSettings _withRegion(int tier) => _settings.copyWith(
     lineCount: widget.landscape ? null : tier,
     lineSpaceTier: widget.landscape ? tier : null,
+  );
+
+  /// 变身包专属开关行（海量弹幕/随机彩色）：与背景透明行同款
+  /// 整行可点语义。
+  Widget _packToggleRow({
+    required String rowKey,
+    required String switchKey,
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) => GestureDetector(
+    key: ValueKey(rowKey),
+    behavior: HitTestBehavior.opaque,
+    onTap: () => onChanged(!value),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 10, 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: _labelStyle)),
+          Switch(
+            key: ValueKey(switchKey),
+            value: value,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    ),
   );
 
   /// 弹幕背景透明：整行可点，Switch 自身不重复响应（与更多面板的

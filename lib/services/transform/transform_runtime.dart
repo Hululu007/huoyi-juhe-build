@@ -2,14 +2,42 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../cloud_drive/pan_scrape_settings.dart';
+import '../drama_cache_preferences.dart';
 import '../fxp/plugin_market_store.dart';
+import '../hls_ad_filter.dart';
+import '../live_settings.dart';
+import '../net_resilience.dart';
+import '../player_menu_preferences.dart';
+import '../player_preferences.dart';
+import '../site_health.dart';
 import 'core_gateway.dart';
 import 'huoyi_pack.dart';
+import 'settings_account.dart';
 import 'transform_icon_switcher.dart';
 import 'transform_manager.dart';
 import 'transform_market_binding.dart';
 import 'transform_pack.dart';
 import 'transform_settings_store.dart';
+
+/// 火蚁账刮削设置种账（S5）：刮削档是整块 JSON，塞不进包清单
+/// 的标量出厂默认表，改在切到火蚁账且账里还没有刮削档时生成：
+/// 以本壳出厂档为底、只改与火蚁出厂值有差的落盘字段——归档
+/// 模式火蚁出厂是 virtualOnly（只建虚拟分类、不真移文件），
+/// 本壳出厂 realMoveEnabled=true（真实移动开），种账时关掉；
+/// 其余落盘字段（自动刮削/整理/成人链/分类视图）两边出厂一致，
+/// 站点链/启停/分类名单因两边站点注册表不同，沿本壳出厂名单。
+Future<void> _seedHuoyiScrapeSettings() async {
+  final hub = SettingsAccountHub.instance;
+  if (!hub.onLedger) return;
+  final existing = await hub.current.getString(
+    PanScrapeSettingsStore.storageKey,
+  );
+  if (existing != null && existing.isNotEmpty) return;
+  await PanScrapeSettingsStore().save(
+    PanScrapeDefaults.settings.copyWith(realMoveEnabled: false),
+  );
+}
 
 /// 变身包生产运行时（S3 界面段接线）：全 App 唯一一份生产装配的
 /// [TransformManager] 与它的设置账，宿主各面（主题、首页脸、底栏、
@@ -36,6 +64,20 @@ class TransformRuntime {
     // 注入市场存储层——市场读哪本已装账、列哪个归属段、拉哪个
     // 索引都以这份绑定为准，与管理器共用一份、不许两处各记。
     PluginMarketStore.boundMarketBinding = marketBinding;
+    // 设置当前账接线（S5）：当前账层挂上同一本变身设置账，并登记
+    // 全部被接管设置项的消费方——管理器每次切账后回调 hub 同步，
+    // 消费方统一重读当前账（名单即对表①类的落点，全在这一处）。
+    final hub = SettingsAccountHub.instance;
+    hub.attachLedger(store);
+    hub.registerReloader(PlayerPreferences.reloadForAccountSwitch);
+    hub.registerReloader(PlayerMenuPreferences.reloadForAccountSwitch);
+    hub.registerReloader(NetResiliencePreferences.instance.reloadForAccountSwitch);
+    hub.registerReloader(LiveSettingsStore.instance.reloadForAccountSwitch);
+    hub.registerReloader(DramaCachePreferences.instance.reloadForAccountSwitch);
+    hub.registerReloader(SiteHealthPrefs.instance.reloadForAccountSwitch);
+    hub.registerReloader(AdBlockPreference.reloadForAccountSwitch);
+    hub.registerReloader(PackPlaybackSettings.reloadForAccountSwitch);
+    hub.registerReloader(_seedHuoyiScrapeSettings);
     return TransformRuntime._(
       TransformManager(
         coreGateway: LocalTransformCoreGateway(),
@@ -43,6 +85,7 @@ class TransformRuntime {
         marketBinding: marketBinding,
         iconSwitcher: MethodChannelTransformIconSwitcher(),
         knownPacks: [builtinPackManifest, huoyiPackManifest],
+        onSettingsAccountChanged: () => hub.syncWithSettingsStore(store),
       ),
       store,
     );

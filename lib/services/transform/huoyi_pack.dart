@@ -38,7 +38,26 @@ final TransformPackManifest huoyiPackManifest = TransformPackManifest(
   ),
   settings: const TransformSettingsSpec(
     namespace: 'huoyi',
-    defaults: {'themeKey': 'huoyi_neon', 'homeLayoutKey': 'huoyi_win7_desktop'},
+    // 出厂默认（S5 对表）：首次变身火蚁账按火蚁出厂值种账，
+    // 不从内置账抄值。键名用本壳设置键空间，值是火蚁出厂值
+    // 换算后的形态（换算口径见报告 HUOYI_TRANSFORM_S5 对表）：
+    // 弹幕滚动时长 7 秒（本壳默认 0=官方基准）、字重 6 档→600、
+    // 描边 1.5、显示区域 50%、自动画中画开（火蚁默认开）、
+    // 画面铺满关（火蚁默认关）、长按倍速 2.0、底部进度常显、
+    // 预加载开。两边默认本就一致的项不在此列（缺键即默认值）。
+    defaults: {
+      'themeKey': 'huoyi_neon',
+      'homeLayoutKey': 'huoyi_win7_desktop',
+      'danmaku_config/key_scroll_duration_sec': 7.0,
+      'danmaku_config/key_font_weight': 600,
+      'danmaku_config/key_stroke_width': 1.5,
+      'danmaku_config/key_display_area_percent': 50,
+      'player_pip_auto_enter_enabled': true,
+      'is_fill_screen': false,
+      'player_long_press_boost_rate': 2.0,
+      'player_persistent_progress_mode': 'always',
+      'huoyi_playback_preload': true,
+    },
   ),
   icon: const TransformIconSpec(
     aliasSuffix: 'IconHuoyiAlias',

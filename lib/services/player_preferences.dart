@@ -1,9 +1,13 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_kernel.dart';
+import 'transform/settings_account.dart';
 
 class PlayerPreferences {
+  /// 持久化后端＝设置当前账（S5）：内置态即本机偏好存储、
+  /// 变身态即包账，键名与口径不变（见 settings_account.dart）。
+  static SettingsValueStore get _store => SettingsAccountHub.instance.current;
+
   static const _playbackRateKey = 'player_playback_rate';
   static const _autoAdvanceKey = 'player_auto_advance';
   static const _floatingWindowKey = 'player_floating_window_enabled';
@@ -18,8 +22,7 @@ class PlayerPreferences {
     if (_floatingLoaded) return;
     _floatingLoaded = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      floatingWindow.value = preferences.getBool(_floatingWindowKey) ?? false;
+      floatingWindow.value = await _store.getBool(_floatingWindowKey) ?? false;
     } catch (_) {
       // 异常时退回默认关闭
     }
@@ -35,8 +38,7 @@ class PlayerPreferences {
   static Future<void> setFloatingWindow(bool enabled) async {
     floatingWindow.value = enabled;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setBool(_floatingWindowKey, enabled);
+      await _store.setBool(_floatingWindowKey, enabled);
     } catch (_) {
       // 忽略持久化失败
     }
@@ -55,8 +57,7 @@ class PlayerPreferences {
     if (_pipAutoEnterLoaded) return;
     _pipAutoEnterLoaded = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      pipAutoEnter.value = preferences.getBool(_pipAutoEnterKey) ?? false;
+      pipAutoEnter.value = await _store.getBool(_pipAutoEnterKey) ?? false;
     } catch (_) {
       // 异常时退回默认关闭
     }
@@ -72,8 +73,7 @@ class PlayerPreferences {
   static Future<void> setPipAutoEnter(bool enabled) async {
     pipAutoEnter.value = enabled;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setBool(_pipAutoEnterKey, enabled);
+      await _store.setBool(_pipAutoEnterKey, enabled);
     } catch (_) {
       // 忽略持久化失败
     }
@@ -92,8 +92,7 @@ class PlayerPreferences {
     if (_kernelLoaded) return;
     _kernelLoaded = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      kernel.value = PlaybackKernel.parse(preferences.getString(_kernelKey));
+      kernel.value = PlaybackKernel.parse(await _store.getString(_kernelKey));
     } catch (_) {
       // 异常时退回默认 EXO
     }
@@ -109,8 +108,7 @@ class PlayerPreferences {
   static Future<void> setKernel(PlaybackKernel value) async {
     kernel.value = value;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setString(_kernelKey, value.id);
+      await _store.setString(_kernelKey, value.id);
     } catch (_) {
       // 忽略持久化失败
     }
@@ -131,9 +129,8 @@ class PlayerPreferences {
     if (_renderModeLoaded) return;
     _renderModeLoaded = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
       renderMode.value = PlayerRenderMode.parse(
-        preferences.getString(_renderModeKey),
+        await _store.getString(_renderModeKey),
       );
     } catch (_) {
       // 异常时退回默认表面
@@ -150,8 +147,7 @@ class PlayerPreferences {
   static Future<void> setRenderMode(PlayerRenderMode value) async {
     renderMode.value = value;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setString(_renderModeKey, value.id);
+      await _store.setString(_renderModeKey, value.id);
     } catch (_) {
       // 忽略持久化失败
     }
@@ -170,8 +166,7 @@ class PlayerPreferences {
   static const _videoDecoderKey = 'player_video_decoder';
 
   static Future<VideoDecoderPreference> loadVideoDecoder() async {
-    final preferences = await SharedPreferences.getInstance();
-    final saved = preferences.getString(_videoDecoderKey);
+    final saved = await _store.getString(_videoDecoderKey);
     return VideoDecoderPreference.values.firstWhere(
       (value) => value.name == saved,
       orElse: () => VideoDecoderPreference.automatic,
@@ -179,37 +174,30 @@ class PlayerPreferences {
   }
 
   static Future<void> saveVideoDecoder(VideoDecoderPreference value) async {
-    final preferences = await SharedPreferences.getInstance();
-    if (!await preferences.setString(_videoDecoderKey, value.name)) {
+    if (!await _store.setString(_videoDecoderKey, value.name)) {
       throw StateError('Could not save the video decoder preference');
     }
   }
   static Future<double> loadPlaybackRate() async {
-    final preferences = await SharedPreferences.getInstance();
-    final saved = preferences.get(_playbackRateKey);
+    final saved = await _store.get(_playbackRateKey);
     return normalizePlaybackRate(saved is num ? saved.toDouble() : 1);
   }
 
   static Future<void> savePlaybackRate(double rate) async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setDouble(_playbackRateKey, normalizePlaybackRate(rate));
+    await _store.setDouble(_playbackRateKey, normalizePlaybackRate(rate));
   }
 
   static Future<bool> loadAutoAdvance() async {
     final pending = _autoAdvanceWrites;
     if (pending != null) await pending;
-    final preferences = await SharedPreferences.getInstance();
-    return preferences.get(_autoAdvanceKey) is bool
-        ? preferences.getBool(_autoAdvanceKey)!
-        : true;
+    return await _store.getBool(_autoAdvanceKey) ?? true;
   }
 
   static Future<void> saveAutoAdvance(bool enabled) {
     // Share the queue across pages so immediate exit/reentry cannot reorder
     // a previous page's writes after the user's newer choice.
     final write = (_autoAdvanceWrites ?? Future<void>.value()).then((_) async {
-      final preferences = await SharedPreferences.getInstance();
-      if (!await preferences.setBool(_autoAdvanceKey, enabled)) {
+      if (!await _store.setBool(_autoAdvanceKey, enabled)) {
         throw StateError('Could not save automatic episode playback');
       }
     });
@@ -219,6 +207,21 @@ class PlayerPreferences {
     });
     _autoAdvanceWrites = settled;
     return write;
+  }
+
+  /// 切账重读（S5 当前账层登记的消费方回调）：一次性的已加载标记
+  /// 全部复位后按当前账重读四个进程内值与解码器缓存——切包之后
+  /// 这些值必须来自新账，不许端着上一本账的值继续跑。
+  static Future<void> reloadForAccountSwitch() async {
+    _floatingLoaded = false;
+    _pipAutoEnterLoaded = false;
+    _kernelLoaded = false;
+    _renderModeLoaded = false;
+    await loadFloatingWindow();
+    await loadPipAutoEnter();
+    await loadKernel();
+    await loadRenderMode();
+    await DecoderPreferenceCache.load();
   }
 }
 

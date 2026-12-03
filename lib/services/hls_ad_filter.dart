@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'transform/settings_account.dart';
 
 /// HLS 播放去广告（同步批 B1）。判据学魔蚁落地版（Go 核
 /// app_adfilter.go，提交 2dedc6b）：没有域名/关键词黑名单，唯一
@@ -177,15 +177,18 @@ class AdBlockPreference {
   );
 
   static Future<bool> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final value = prefs.getBool(enabledKey) ?? true;
+    // 持久化后端＝设置当前账（S5）：去广告总开关是对表①类。
+    final value =
+        await SettingsAccountHub.instance.current.getBool(enabledKey) ?? true;
     enabledListenable.value = value;
     return value;
   }
 
+  /// 切账重读（S5 当前账层登记的消费方回调）。
+  static Future<void> reloadForAccountSwitch() => load();
+
   static Future<void> setEnabled(bool enabled) async {
     enabledListenable.value = enabled;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(enabledKey, enabled);
+    await SettingsAccountHub.instance.current.setBool(enabledKey, enabled);
   }
 }

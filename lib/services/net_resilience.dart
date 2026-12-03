@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_log.dart';
+import 'transform/settings_account.dart';
 
 /// 网络容灾（2026-11-28 用户令，机制借 CloudStream 同名设置项、实现全自研）：
 /// 两件套——
@@ -52,12 +52,20 @@ class NetResiliencePreferences {
     if (_loaded) return;
     _loaded = true;
     try {
-      final sp = await SharedPreferences.getInstance();
-      githubMirrorEnabled.value = sp.getBool(githubMirrorKey) ?? true;
-      dohEnabled.value = sp.getBool(dohKey) ?? true;
+      // 持久化后端＝设置当前账（S5）：变身态这两开关读包账。
+      final store = SettingsAccountHub.instance.current;
+      githubMirrorEnabled.value =
+          await store.getBool(githubMirrorKey) ?? true;
+      dohEnabled.value = await store.getBool(dohKey) ?? true;
     } catch (_) {
       // 读盘失败按默认值（开）走：容灾是兜底，宁可开着。
     }
+  }
+
+  /// 切账重读（S5 当前账层登记的消费方回调）。
+  Future<void> reloadForAccountSwitch() async {
+    resetForTest();
+    await load();
   }
 
   /// 仅测试用：清掉一次性的已加载标记，好让 mock 值被重新读到。
@@ -71,8 +79,7 @@ class NetResiliencePreferences {
   Future<void> setGithubMirrorEnabled(bool value) async {
     githubMirrorEnabled.value = value;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setBool(githubMirrorKey, value);
+      await SettingsAccountHub.instance.current.setBool(githubMirrorKey, value);
     } catch (_) {
       // 本会话内的值仍然生效，只是没落盘。
     }
@@ -81,8 +88,7 @@ class NetResiliencePreferences {
   Future<void> setDohEnabled(bool value) async {
     dohEnabled.value = value;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setBool(dohKey, value);
+      await SettingsAccountHub.instance.current.setBool(dohKey, value);
     } catch (_) {
       // 同上。
     }

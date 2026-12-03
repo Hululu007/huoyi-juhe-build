@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'transform/settings_account.dart';
+
 /// 站点健康学习（魔蚁同步批 A3，设计学 easytv-learn 的 site_health，
 /// 按修仙版结构重写）：按搜索 / 详情 / 播放三类成败给每个站攒一份
 /// 聚合记录，算健康分，用于搜索调度排序与选站弹窗的状态点 / 排序。
@@ -192,21 +194,27 @@ class SiteHealthPrefs {
     if (_loaded) return;
     _loaded = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      enabled.value = preferences.getBool(_enabledKey) ?? true;
-      pickerSort.value = preferences.getBool(_pickerSortKey) ?? false;
+      // 持久化后端＝设置当前账（S5）：健康排序两开关是对表①类。
+      final store = SettingsAccountHub.instance.current;
+      enabled.value = await store.getBool(_enabledKey) ?? true;
+      pickerSort.value = await store.getBool(_pickerSortKey) ?? false;
     } catch (_) {
       // 读不到就用默认值，不阻塞任何调用方。
     }
     SiteHealthStore.instance.enabled = enabled.value;
   }
 
+  /// 切账重读（S5 当前账层登记的消费方回调）。
+  Future<void> reloadForAccountSwitch() async {
+    resetForTest();
+    await load();
+  }
+
   Future<void> setEnabled(bool value) async {
     enabled.value = value;
     SiteHealthStore.instance.enabled = value;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setBool(_enabledKey, value);
+      await SettingsAccountHub.instance.current.setBool(_enabledKey, value);
     } catch (_) {
       // 落盘失败不回滚内存值，下次启动按盘上值走。
     }
@@ -215,8 +223,7 @@ class SiteHealthPrefs {
   Future<void> setPickerSort(bool value) async {
     pickerSort.value = value;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setBool(_pickerSortKey, value);
+      await SettingsAccountHub.instance.current.setBool(_pickerSortKey, value);
     } catch (_) {
       // 同上。
     }

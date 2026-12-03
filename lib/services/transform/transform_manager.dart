@@ -83,14 +83,33 @@ class TransformManager {
     required this._iconSwitcher,
     Future<Directory> Function()? supportDirectory,
     List<TransformPackManifest>? knownPacks,
+    Future<void> Function()? onSettingsAccountChanged,
   }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
-       knownPacks = knownPacks ?? [builtinPackManifest];
+       knownPacks = knownPacks ?? [builtinPackManifest],
+       // S5：设置切账后的通知口（当前账层据此换后端＋让消费方重读）；
+       // 接缝参数名是公开口径，私有字段名有意不同。
+       _onSettingsAccountChanged = // ignore: prefer_initializing_formals
+           onSettingsAccountChanged;
 
   final TransformCoreGateway _coreGateway;
   final TransformSettingsStore _settingsStore;
   final TransformMarketBinding _marketBinding;
   final TransformIconSwitcher _iconSwitcher;
   final Future<Directory> Function() _supportDirectory;
+  final Future<void> Function()? _onSettingsAccountChanged;
+
+  /// 设置账已切到目标包后通知当前账层（S5）。通知失败不许掀翻
+  /// 已完成的变身/恢复：账本与设置账都已落字，当前账层下次同步
+  /// （重启读账）会自对齐。
+  Future<void> _notifySettingsAccountChanged() async {
+    final callback = _onSettingsAccountChanged;
+    if (callback == null) return;
+    try {
+      await callback();
+    } catch (_) {
+      // 见上：不让当前账层的重读失败回滚变身本身。
+    }
+  }
 
   /// 已知包登记（内置＋火蚁＋后续市场来的包都进这张表）。
   final List<TransformPackManifest> knownPacks;
@@ -133,7 +152,9 @@ class TransformManager {
         ? packById(restored.activePackId)
         : builtinPackManifest;
     await _settingsStore.switchTo(pack.settings);
+    await _settingsStore.backfillDefaults(pack.settings.defaults);
     _marketBinding.bind(pack);
+    await _notifySettingsAccountChanged();
   }
 
   Future<void> _writeJournal(TransformState next) async {
@@ -176,6 +197,7 @@ class TransformManager {
         staged = await _coreGateway.stageKernel(kernelFile, pack.kernel);
       }
       await _settingsStore.switchTo(pack.settings);
+      await _settingsStore.backfillDefaults(pack.settings.defaults);
       settingsSwitched = true;
       _marketBinding.bind(pack);
       marketSwitched = true;
@@ -189,6 +211,7 @@ class TransformManager {
           appliedAtIso: DateTime.now().toIso8601String(),
         ),
       );
+      await _notifySettingsAccountChanged();
       return TransformApplyResult(
         pack: pack,
         kernelPendingRestart: staged != null,
@@ -199,6 +222,8 @@ class TransformManager {
       if (marketSwitched) _marketBinding.bind(beforePack);
       if (settingsSwitched) {
         await _settingsStore.switchTo(beforePack.settings);
+        await _settingsStore.backfillDefaults(beforePack.settings.defaults);
+        await _notifySettingsAccountChanged();
       }
       if (staged != null) await _coreGateway.clearStagedKernel();
       if (!iconAttempted) rethrow;
@@ -217,8 +242,12 @@ class TransformManager {
   Future<void> restoreBuiltin() async {
     await _coreGateway.clearStagedKernel();
     await _settingsStore.switchTo(builtinPackManifest.settings);
+    await _settingsStore.backfillDefaults(
+      builtinPackManifest.settings.defaults,
+    );
     _marketBinding.restoreBuiltin();
     await _iconSwitcher.switchTo(builtinPackManifest.icon.aliasSuffix);
     await _writeJournal(const TransformState());
+    await _notifySettingsAccountChanged();
   }
 }

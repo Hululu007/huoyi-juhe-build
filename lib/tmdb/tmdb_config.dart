@@ -5,6 +5,8 @@ library;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/transform/settings_account.dart';
+
 class TmdbConfig {
   const TmdbConfig({
     this.apiKey = '',
@@ -123,7 +125,25 @@ class TmdbConfig {
   );
 
   static Future<TmdbConfig> load([SharedPreferences? prefs]) async {
-    final store = prefs ?? await SharedPreferences.getInstance();
+    if (prefs == null) {
+      // 持久化后端＝设置当前账（S5）：TMDB 四键是对表①类，
+      // 变身态读包账；显式传 prefs 的调用方（测试缝）口径不变。
+      final store = SettingsAccountHub.instance.current;
+      final savedLanguage = await store.getString(keyLanguage) ?? '';
+      return TmdbConfig(
+        apiKey:  await store.getString(keyApiKey) ?? '',
+        apiBase: normalizeBase(
+          await store.getString(keyApiBase) ?? defaultApiBase,
+          defaultApiBase,
+        ),
+        imageBase: normalizeBase(
+          await store.getString(keyImageBase) ?? defaultImageBase,
+          defaultImageBase,
+        ),
+        language: isValidLanguage(savedLanguage) ? savedLanguage : 'zh-CN',
+      );
+    }
+    final store = prefs;
     return TmdbConfig(
       apiKey: store.getString(keyApiKey) ?? '',
       apiBase: normalizeBase(
@@ -141,7 +161,25 @@ class TmdbConfig {
   }
 
   Future<void> save([SharedPreferences? prefs]) async {
-    final store = prefs ?? await SharedPreferences.getInstance();
+    if (prefs == null) {
+      // 设置当前账（S5）：与 load 同口径，变身态写包账。
+      final account = SettingsAccountHub.instance.current;
+      await account.setString(keyApiKey, apiKey.trim());
+      await account.setString(
+        keyApiBase,
+        normalizeBase(apiBase, defaultApiBase),
+      );
+      await account.setString(
+        keyImageBase,
+        normalizeBase(imageBase, defaultImageBase),
+      );
+      await account.setString(
+        keyLanguage,
+        isValidLanguage(language) ? language.trim() : 'zh-CN',
+      );
+      return;
+    }
+    final store = prefs;
     await store.setString(keyApiKey, apiKey.trim());
     await store.setString(keyApiBase, normalizeBase(apiBase, defaultApiBase));
     await store.setString(

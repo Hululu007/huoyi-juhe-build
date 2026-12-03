@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'transform/settings_account.dart';
+
 /// 视频侧跳过片头片尾（同步批 A7）。设计学魔蚁 easytv-learn 的
 /// IntroOutroSkip（按剧存秒数、判定序、防误跳总闸），按修仙版
 /// 播放页（PlayerPage）的起播/完播结构重写：
@@ -135,13 +137,15 @@ class IntroOutroSkipStore {
   }
 
   static Future<bool> loadEnabled() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(enabledKey) ?? true;
+    // 总开关是设置项（S5 对表①类），走设置当前账；
+    // 按剧分段表（mapKey）是观看数据，按定版跟随不隔离，
+    // 不经当前账、仍走本机偏好存储原样。
+    return await SettingsAccountHub.instance.current.getBool(enabledKey) ??
+        true;
   }
 
   static Future<void> saveEnabled(bool enabled) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(enabledKey, enabled);
+    await SettingsAccountHub.instance.current.setBool(enabledKey, enabled);
   }
 
   /// 设置页总开关的进程内镜像（与 DramaMutePreferences 同款套路）：
