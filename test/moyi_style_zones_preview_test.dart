@@ -278,7 +278,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('鸿蒙番茄'), findsOneWidget);
+    expect(find.text('鸿蒙影视'), findsOneWidget);
     expect(find.text('热播推荐'), findsOneWidget);
     expect(find.text('猜你想看'), findsOneWidget);
     expect(find.text('马上看'), findsWidgets);
