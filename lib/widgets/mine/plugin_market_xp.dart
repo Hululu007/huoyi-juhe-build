@@ -105,6 +105,14 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   final TextEditingController _search = TextEditingController();
 
   List<MarketPluginEntry> _entries = const [];
+
+  /// 当前归属段可见条目（S4）：变身包激活时按包市场段过滤，
+  /// 未变身时与 _entries 逐条一致。分类/网格/已装区都只认它。
+  List<MarketPluginEntry> _sectionEntries = const [];
+
+  /// 当前包市场段的市场名（变身包清单登记，如「火蚁插件市场」；
+  /// 内置段为空，标题用缺省「插件市场」）。
+  String _marketTitle = '';
   List<MarketCoreEntry> _coreEntries = const [];
   Map<String, String> _installed = const {};
   Map<String, String> _installedCores = const {};
@@ -118,14 +126,30 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   int _pageSize = 24;
   static const int _pageStep = 24;
 
+  /// 变身绑定监听：包一切换（变身/恢复内置），市场段与已装账
+  /// 跟着换，页面重读一遍——不许还按上一个包的账显示已装。
+  VoidCallback? _bindingListener;
+
   @override
   void initState() {
     super.initState();
+    final binding = PluginMarketStore.boundMarketBinding;
+    if (binding != null) {
+      _bindingListener = () {
+        if (mounted) unawaited(_load());
+      };
+      binding.listenable.addListener(_bindingListener!);
+    }
     unawaited(_load());
   }
 
   @override
   void dispose() {
+    final binding = PluginMarketStore.boundMarketBinding;
+    final listener = _bindingListener;
+    if (binding != null && listener != null) {
+      binding.listenable.removeListener(listener);
+    }
     _search.dispose();
     super.dispose();
   }
@@ -139,6 +163,8 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
       if (!mounted) return;
       setState(() {
         _entries = entries;
+        _sectionEntries = _store.entriesInActiveSection;
+        _marketTitle = _store.activeMarketSpec.displayName;
         _coreEntries = _store.coreEntries;
         _installed = installed;
         _installedCores = installedCores;
@@ -167,6 +193,8 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
       if (!changed) return;
       setState(() {
         _entries = entries;
+        _sectionEntries = _store.entriesInActiveSection;
+        _marketTitle = _store.activeMarketSpec.displayName;
         _coreEntries = _store.coreEntries;
         _installed = installed;
         _installedCores = installedCores;
@@ -181,7 +209,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     // 分类按全部条目出：不能用的条目不再藏起来，而是照常列出、
     // 卡上标红点写明原因（2026-12-03 20:47 定版：市场条目区分
     // 鸿蒙与鸿蒙影视，能通用绿点、不能用红点＋中文原因）。
-    for (final entry in _entries) {
+    for (final entry in _sectionEntries) {
       if (entry.category.isEmpty) continue;
       names.add(entry.category);
     }
@@ -212,7 +240,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
 
   List<MarketPluginEntry> get _visible {
     final keyword = _keyword.trim().toLowerCase();
-    return _entries.where((entry) {
+    return _sectionEntries.where((entry) {
       // 全部条目都列：能用的绿点、不能用的红点＋原因（见 _card），
       // 不再按可装与否藏条目（2026-12-03 20:47 定版）。
       if (_category != '全部插件' && entry.category != _category) return false;
@@ -647,7 +675,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     final visible = _visible;
     final cores = _visibleCores;
     final coreMode = _category == '核心库';
-    final installedEntries = _entries
+    final installedEntries = _sectionEntries
         .where((entry) => _isInstalled(entry))
         .toList(growable: false);
     return Container(
@@ -727,7 +755,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
               children: [
                 Flexible(
                   child: Text(
-                    '插件市场',
+                    _marketTitle.isNotEmpty ? _marketTitle : '插件市场',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(

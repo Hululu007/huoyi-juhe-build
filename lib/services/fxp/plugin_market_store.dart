@@ -14,6 +14,8 @@ import '../idj_plugin_store.dart';
 import '../live_subscriptions.dart';
 import '../public_folder.dart';
 import '../source_registry.dart';
+import '../transform/transform_market_binding.dart';
+import '../transform/transform_pack.dart';
 import 'ds_packages.dart';
 import 'fxp_package.dart';
 import 'market_compat.dart';
@@ -217,6 +219,13 @@ class PluginMarketStore {
   @visibleForTesting
   static AppVersion? coreShellVersionForTest;
 
+  /// 变身包市场绑定（S4 接线）：生产装配（TransformRuntime）把
+  /// 变身管理器的市场绑定注入这里，市场据此定三件事——已装分账
+  /// 读哪本账、货架列哪个归属段、索引拉哪个地址。未注入（测试/
+  /// 未装配）时一律按内置包处理：分账走历史键、归属段全量、
+  /// 索引走历史常量，与变身机制落地前逐字一致。
+  static TransformMarketBinding? boundMarketBinding;
+
   @visibleForTesting
   static void resetTestHooks() {
     downloadBytesForTest = null;
@@ -227,6 +236,7 @@ class PluginMarketStore {
     coreDownloadBytesForTest = null;
     coreAbiForTest = null;
     coreShellVersionForTest = null;
+    boundMarketBinding = null;
   }
 
   List<MarketPluginEntry> _entries = const <MarketPluginEntry>[];
@@ -241,6 +251,56 @@ class PluginMarketStore {
   String get indexName => _indexName;
   bool get loading => _loading;
 
+  /// 当前生效的市场段（索引＋归属段＋市场名）：绑定未注入时为
+  /// 内置包市场段。市场页与本类的账/段/址都只认这一处，不许
+  /// 各处另记「现在是哪个包的市场」。
+  TransformMarketSpec get activeMarketSpec =>
+      boundMarketBinding?.current ?? builtinPackManifest.market;
+
+  /// 当前归属段可见的插件条目（呈现口径见 market_compat 的
+  /// marketEntryInSection）：内置段全量、火蚁段只列 .exe 仓
+  /// 口径条目。未变身时与 [entries] 逐条一致。核心条目不按
+  /// 归属段分（核心是壳级单槽，见已装核心账的注释）。
+  List<MarketPluginEntry> get entriesInActiveSection {
+    final section = activeMarketSpec.section;
+    return _entries
+        .where(
+          (entry) => marketEntryInSection(
+            format: entry.format,
+            url: entry.url,
+            entryType: entry.entryType,
+            section: section,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  /// 当前生效包 id（已装分账的归属）：绑定未注入时为内置包。
+  String get _activePackId =>
+      boundMarketBinding?.ownerPackId ?? builtinPackId;
+
+  /// 已装账的物理键：内置包沿用历史键（存量数据与既有口径
+  /// 一字不动）；其它包在历史键后加 S1 钉死的分账键
+  /// （installed@<包id>）作后缀——一包一本账，切换只换读哪本，
+  /// 不删不改别包的账（用户定版：只隔离不删除）。
+  String _ledgerKeyForPack(String base) {
+    final packId = _activePackId;
+    if (packId == builtinPackId) return base;
+    return '${base}__${TransformMarketBinding.installedLedgerKey(packId)}';
+  }
+
+  String get _activeInstalledKey => _ledgerKeyForPack(_installedKey);
+  String get _activeDsLedgerKey => _ledgerKeyForPack(_dsLedgerKey);
+
+  /// 索引地址：以当前包市场段为准（内置与火蚁两包现行同址，
+  /// 未变身时即历史常量）。索引缓存键不按地址分——两包同址
+  /// 时共用一份缓存正是期望行为；将来某包改指别址，须先给
+  /// 缓存键加地址维度（登记在 S4 报告）。
+  String get _effectiveIndexUrl {
+    final url = activeMarketSpec.indexUrl.trim();
+    return url.isEmpty ? kPluginMarketIndexUrl : url;
+  }
+
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
   /// 已装记录：pluginId → 装上的版本（FXPK/idj 的版本表 + DS
@@ -248,7 +308,7 @@ class PluginMarketStore {
   Future<Map<String, String>> installedVersions() async {
     final prefs = await _prefs;
     final result = <String, String>{};
-    final raw = prefs.getString(_installedKey);
+    final raw = prefs.getString(_activeInstalledKey);
     if (raw != null && raw.isNotEmpty) {
       try {
         final decoded = jsonDecode(raw);
@@ -273,7 +333,7 @@ class PluginMarketStore {
   /// 自带字段）。记录损坏当空表，不掀市场页。
   Future<Map<String, Map<String, dynamic>>> _dsLedger() async {
     final prefs = await _prefs;
-    final raw = prefs.getString(_dsLedgerKey);
+    final raw = prefs.getString(_activeDsLedgerKey);
     if (raw == null || raw.isEmpty) return <String, Map<String, dynamic>>{};
     try {
       final decoded = jsonDecode(raw);
@@ -295,7 +355,7 @@ class PluginMarketStore {
 
   Future<void> _writeDsLedger(Map<String, Map<String, dynamic>> value) async {
     final prefs = await _prefs;
-    await prefs.setString(_dsLedgerKey, jsonEncode(value));
+    await prefs.setString(_activeDsLedgerKey, jsonEncode(value));
   }
 
   Future<void> _recordDsInstall(
@@ -309,12 +369,18 @@ class PluginMarketStore {
 
   Future<void> _writeInstalled(Map<String, String> value) async {
     final prefs = await _prefs;
-    await prefs.setString(_installedKey, jsonEncode(value));
+    await prefs.setString(_activeInstalledKey, jsonEncode(value));
   }
 
   /// 市场装过的核心记录：pluginId → coreVersion。与插件的已装表
   /// 分开存（核心的真账本是核心日记，这里只记市场卡要显的
   /// 「已导入哪一版」）；记录损坏当没装过。
+  /// 核心账不按包分账（与插件分账口径不同，是有意的）：核心在
+  /// 壳里是单槽，导入/回滚/顶班全走核心日记那一本账，变身切的
+  /// 是包清单钉的芯、不是市场装的芯——这里若按包记两份，会与
+  /// 日记的实况对不上（卡上写着已装、日记里不是那颗）。插件
+  /// 分账分的是「装了哪些插件」的市场账，落地的站点/订阅是
+  /// 数据、跟随不隔离，两者口径不要混。
   static const String _coreInstalledKey = 'fxp_market_cores_installed_v1';
 
   Future<Map<String, String>> installedCoreVersions() async {
@@ -424,8 +490,8 @@ class PluginMarketStore {
 
   Future<String?> _fetchIndexText() async {
     for (final url in <String>[
-      kPluginMarketIndexUrl,
-      for (final proxy in kPluginMarketProxies) '$proxy$kPluginMarketIndexUrl',
+      _effectiveIndexUrl,
+      for (final proxy in kPluginMarketProxies) '$proxy$_effectiveIndexUrl',
     ]) {
       try {
         final res = await http
@@ -615,7 +681,7 @@ class PluginMarketStore {
   }) async {
     final injected = coreDownloadBytesForTest;
     if (injected != null) return injected(entry);
-    final base = Uri.parse(kPluginMarketIndexUrl);
+    final base = Uri.parse(_effectiveIndexUrl);
     final target = base.resolve(entry.url).toString();
     for (final url in <String>[
       target,
@@ -643,7 +709,7 @@ class PluginMarketStore {
   }) async {
     final injected = downloadBytesForTest;
     if (injected != null) return injected(entry);
-    final base = Uri.parse(kPluginMarketIndexUrl);
+    final base = Uri.parse(_effectiveIndexUrl);
     final target = base.resolve(entry.url).toString();
     for (final url in <String>[
       target,

@@ -9,7 +9,8 @@ import 'transform_pack.dart';
 /// 取索引与段，不许在页面里另记一份「现在是哪个市场」。
 /// 已装插件按包分账只隔离不删除（DS 清单批定版口径）：分账键就是
 /// 包 id，绑定切换只换「看哪本账」，不删任何一本账里的条目——
-/// 分账存储在市场段后续批落，本类先把键与切换语义钉住。
+/// 分账存储已由 S4 落进 PluginMarketStore（物理键＝历史键＋本类
+/// 的分账键后缀，内置包沿用历史键本身），本类只管键与切换语义。
 class TransformMarketBinding {
   TransformMarketBinding({TransformMarketSpec? initial})
     : _current = initial ?? builtinPackManifest.market,
