@@ -57,14 +57,14 @@ void main() {
       final entries = readingZoneSiteEntries(ReadingZone.novel, const [], 0);
       final ids = idsOf(entries);
       expect(ids.first, readingZoneMergedSiteId);
-      // 核心小说站 14 个全在（含成人站：锁临时关闭时不硬藏）。
+      // 核心小说站 13 个全在（含成人站：锁临时关闭时不硬藏）。
       for (final id in [
         '1000novel', '69story', 'aabook', 'buliang', 'canovel', 'cheniyo',
-        'cjg', 'h528', 'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'ylxs', 'yinse',
+        'cjg', 'h528', 'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'yinse',
       ]) {
         expect(ids, contains(id), reason: '小说核心站 $id 应在小说区站表');
       }
-      expect(ids.length, 1 + 14);
+      expect(ids.length, 1 + 13);
     });
 
     test('成人核心站进成人小说组、普通站进小说组', () {
@@ -72,7 +72,6 @@ void main() {
       SiteGridGroup groupOf(String id) =>
           entries.firstWhere((entry) => entry.id == id).group;
       expect(groupOf('aabook'), SiteGridGroup.novel);
-      expect(groupOf('ylxs'), SiteGridGroup.novel);
       expect(groupOf('yinse'), SiteGridGroup.adultNovel);
       expect(groupOf('1000novel'), SiteGridGroup.adultNovel);
       // 核心站都在内置区。
@@ -296,14 +295,15 @@ void main() {
 
     test('无回归：加漫画区后小说/听书表构成不变', () {
       cultivationAdultTierGateDisabledForTesting = false;
-      // 锁生效 + 修为 0 下两区表长与补漫画前一致（默认项 + 可见
-      // 核心站）：小说 1 + 11（普通 2 站 + 第 1 档成人站 9 个：
-      // 登记下标 0–9 的成人小说站档位公式都落第 1 档、门槛 0）、
+      // 锁生效 + 修为 0 下两区表长（默认项 + 可见核心站）：
+      // 小说 1 + 10（普通 1 站 aabook + 第 1 档成人站 9 个：
+      // 登记下标 0–9 的成人小说站档位公式都落第 1 档、门槛 0；
+      // 2026-12-03 ylxs 摘除登记后普通站由 2 站减为 1 站）、
       // 听书 1 + 9（普通站全集，成人听书站在第 3/4 档不出现）。
       final novelIds = idsOf(
         readingZoneSiteEntries(ReadingZone.novel, const [], 0),
       );
-      expect(novelIds.length, 1 + 11);
+      expect(novelIds.length, 1 + 10);
       final audioIds = idsOf(
         readingZoneSiteEntries(ReadingZone.audio, const [], 0),
       );
@@ -326,7 +326,7 @@ void main() {
       );
       final ids = idsOf(entries);
       expect(ids, isNot(contains('aabook')));
-      expect(ids, contains('ylxs'));
+      expect(ids, contains('yinse'));
     });
 
     test('登记行与核心站撞 id 只出一行（核心优先）', () {

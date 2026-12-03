@@ -20,7 +20,8 @@ class MergedNovelCategory {
 }
 
 /// 小说区一般分类用的核心站：核心小说站里去掉成人站（成人站只进
-/// 成人小说页，不混进一般小说页）。目前剩 aabook 与 ylxs 两站，
+/// 成人小说页，不混进一般小说页）。目前只剩 aabook 一站（ylxs 已
+/// 于 2026-12-03 摘除登记：站点真死，对齐火蚁三区源修复清单），
 /// 顺序跟核心站表一致。
 List<String> coreGeneralNovelSiteIds() => [
   for (final id in coreReadingSiteIds)

@@ -47,11 +47,12 @@ void main() {
       .where((id) => !coreAdultReadingSiteIds.contains(id))
       .toList();
 
-  /// 各档的成人阅读站（按阅读登记表下标分档：38 站；
+  /// 各档的成人阅读站（按阅读登记表下标分档：37 站；
   /// 2026-12-02 听书补齐 7 站后名单 31→38，档位按名单相对
   /// 公式整体重排：hwg4/jywx2 降入第 1 档、ho5ho 降入第 2 档、
   /// hsvoice31/hysxs 降入第 3 档，新成人站 asmrmoon/asmrhoney
-  /// 居第 4 档）。
+  /// 居第 4 档；2026-12-03 ylxs（非成人）摘除登记后名单 38→37，
+  /// 公式复核各成人站档位不变，本表不改）。
   const readingTierAdult = <int, List<String>>{
     0: [
       '1000novel', '69story', 'buliang', 'canovel', 'cheniyo', 'cjg',

@@ -12,7 +12,7 @@ import 'package:fqapp/services/source_registry.dart';
 /// 背景：搜索页综合 tab 只查番茄后端，搜「神瞳」只出小说结果；「站源」
 /// 页签只搜站表站，还排除午夜 jar 内置站、不含核心阅读站。全局搜索
 /// （searchAllSites）以登记表为准全量查：站表行 + 登记条目（含午夜 jar
-/// 内置站）+ 核心阅读站 38 个，门禁沿用影视区境界分档口径。
+/// 内置站）+ 核心阅读站 37 个，门禁沿用影视区境界分档口径。
 class _FakeClient implements DramaSiteContentClient {
   _FakeClient({this.items = const [], this.error, this.delay = Duration.zero});
 
@@ -107,10 +107,10 @@ void main() {
     expect(ids, isNot(contains('original')));
     expect(ids, isNot(contains('remote_1')));
     expect(ids, isNot(contains('off_1')));
-    // 核心阅读站 38 个全收，阅读标记正确。
+    // 核心阅读站 37 个全收，阅读标记正确。
     final reading = targets.where((t) => t.readingCore).toList();
     expect(reading.length, coreReadingSiteIds.length);
-    expect(reading.length, 38);
+    expect(reading.length, 37);
     expect(reading.map((t) => t.id).toSet(), containsAll(coreReadingSiteIds));
   });
 
