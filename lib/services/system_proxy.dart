@@ -108,9 +108,24 @@ class SystemProxyService {
     }
   }
 
+  /// 上游兼容核心没有出口代理桥函数：本进程只提示一次，避免网络变化
+  /// 监听反复应用时刷屏。
+  static bool _egressUnsupportedNoticed = false;
+
   static Future<bool> _setEgressProxy(String proxyUrl) async {
     try {
       final result = await rust.setEgressProxy(proxyUrl: proxyUrl);
+      if (result == 'unsupported') {
+        if (!_egressUnsupportedNoticed) {
+          _egressUnsupportedNoticed = true;
+          AppLog.w(
+            'proxy',
+            '当前核心（上游兼容接口）不支持出口代理设置，已跳过；'
+                '系统代理不作用于核心，jar 侧照常应用',
+          );
+        }
+        return false;
+      }
       if (result == 'ok') {
         if (proxyUrl.isEmpty) {
           AppLog.i('proxy', '出口代理已清除，核心恢复直连');
@@ -122,12 +137,7 @@ class SystemProxyService {
       AppLog.w('proxy', '核心回了意外的出口代理设置结果：$result');
       return false;
     } catch (error, stack) {
-      AppLog.w(
-        'proxy',
-        '应用出口代理失败，保持当前核心出口不变',
-        error: error,
-        stack: stack,
-      );
+      AppLog.w('proxy', '应用出口代理失败，保持当前核心出口不变', error: error, stack: stack);
       return false;
     }
   }
