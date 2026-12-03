@@ -35,6 +35,8 @@ import 'settings_category_page.dart';
 import 'source_management_page.dart';
 import 'system_tts_settings_page.dart';
 import 'text_replacement_page.dart';
+import 'transform_pack_page.dart';
+import '../services/transform/transform_runtime.dart';
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
 import '../widgets/xp/xp_dialog_shell.dart';
 
@@ -255,6 +257,14 @@ class SettingsPage extends StatelessWidget {
         title: '核心库',
         subtitle: '查看、导入或恢复本机核心库',
         pageBuilder: (_) => const CoreLibraryPage(),
+        items: const [],
+      ),
+      SettingsCategory(
+        icon: LucideIcons.wand_sparkles,
+        title: '变身包',
+        subtitle: '内核、界面、市场、设置与图标整套换形态',
+        pageBuilder: (_) =>
+            TransformPackPage(manager: TransformRuntime.instance.manager),
         items: const [],
       ),
       SettingsCategory(

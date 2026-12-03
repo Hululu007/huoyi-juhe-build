@@ -37,6 +37,14 @@ import 'actress/actress_adapter_store.dart';
 import 'actress/actress_mytv_bind.dart';
 import 'actress/import_job_service.dart';
 import 'pages/bottom_nav_manage_page.dart';
+import 'pages/search_page.dart';
+import 'pages/settings_page.dart';
+import 'pages/transform/huoyi_desktop_home.dart';
+import 'pages/transform/xp_boot_screen.dart';
+import 'pages/transform_pack_page.dart';
+import 'services/transform/neon_theme.dart';
+import 'services/transform/pack_bottom_nav.dart';
+import 'services/transform/transform_runtime.dart';
 import 'services/app_log.dart';
 import 'services/bottom_nav_prefs.dart';
 import 'services/app_theme.dart';
@@ -108,6 +116,19 @@ Future<void> main() async {
 /// 这些都不决定界面能不能起来，所以失败只记日志（见 [main]）。
 Future<void> _prepareRuntime() async {
   if (isWindowsDesktop) await DesktopPlatform.instance.initialize();
+  // 变身账本读账（S3 界面段）：赶在界面挂载前恢复变身状态，让
+  // 主题/首页脸/底栏首帧即按账面形态。带超时兜底：读账慢或坏
+  // 都不许拖住冷启——超时先按内置原样进界面，读账在后台续跑，
+  // 完成时状态通知会让壳层自行切到账面形态。
+  try {
+    await TransformRuntime.instance.restore().timeout(
+      const Duration(milliseconds: 800),
+    );
+  } catch (_) {
+    // 只可能是超时（读账自身的错误已在 restore 内吞掉）：按内置
+    // 原样先进界面，读账完成后壳层会自行切面。此处日志尚未装配
+    // 完成，不在这里记。
+  }
   // 应用内日志：接管 debugPrint 与 FlutterError.onError，未处理异步异常由
   // [main] 的 runZonedGuarded 捕获；文件持久化异步开启，失败只退回内存模式。
   AppLog.instance.install();
@@ -442,10 +463,18 @@ class _FqAppState extends State<FqApp> {
               listenable: Listenable.merge([
                 oledModeNotifier,
                 backgroundNotifier,
+                // 变身状态并进重建源：变身/恢复时主题随包主题键
+                // 即时换（S3），未变身时此监听恒静默、零变化。
+                TransformRuntime.instance.stateListenable,
               ]),
               builder: (context, _) {
                 final oled = oledModeNotifier.value;
                 final background = backgroundNotifier.value;
+                // 变身包主题键为霓虹时整套主题换霓虹组（墨水屏
+                // 优先，见 _theme）；未变身恒为 false。
+                final neon =
+                    TransformRuntime.instance.isTransformed &&
+                    TransformRuntime.instance.themeKey == 'huoyi_neon';
                 // 墨水屏强制浅色纯黑白：深色反白在墨水屏上残影最重。
                 final effectiveMode = eink ? ThemeMode.light : mode;
                 return MaterialApp(
@@ -509,12 +538,14 @@ class _FqAppState extends State<FqApp> {
                     eink: eink,
                     oled: oled,
                     background: background,
+                    neon: neon,
                   ),
                   darkTheme: _theme(
                     Brightness.dark,
                     eink: eink,
                     oled: oled,
                     background: background,
+                    neon: neon,
                   ),
                   themeMode: effectiveMode,
                   // 全 App 文案是中文，系统文本菜单（复制/粘贴/全选）与 Material
@@ -540,12 +571,17 @@ class _FqAppState extends State<FqApp> {
     bool eink = false,
     bool oled = false,
     AppBackground? background,
-  }) => AppTheme.createTheme(
-    brightness,
-    einkMode: eink,
-    oledMode: oled,
-    background: background,
-  );
+    bool neon = false,
+  }) => (neon && !eink)
+      // 霓虹主题组（变身包 huoyi_neon）：墨水屏不让路给它——
+      // 墨水屏的纯黑白是硬件特性口径，优先级高于变身主题。
+      ? createNeonTheme(brightness)
+      : AppTheme.createTheme(
+          brightness,
+          einkMode: eink,
+          oledMode: oled,
+          background: background,
+        );
 }
 
 /// Opens local data before any page can access LibraryStore's boxes. Failed
@@ -676,6 +712,28 @@ class _RootShellState extends State<RootShell>
   /// 底栏页签偏好（顺序 + 隐藏集），变化时重建底栏。
   final BottomNavPrefs _bottomNavPrefs = BottomNavPrefs.instance;
 
+  /// 变身运行时（S3 界面段）：主题换在 FqApp 层，本层管首页脸、
+  /// 底栏账源与 XP 开机屏，状态变化时重建壳层切面。
+  final TransformRuntime _transform = TransformRuntime.instance;
+
+  /// 变身包底栏账：包生效时底栏改读这本（变身设置账），内置
+  /// SharedPreferences 那本账原样不动、恢复内置读回它。
+  late final PackBottomNavController _packBottomNav =
+      PackBottomNavController(store: _transform.settingsStore);
+
+  /// 变身包桌面偏好（皮肤/图标顺序，同走变身设置账）。
+  late final HuoyiDesktopPrefs _desktopPrefs = HuoyiDesktopPrefs(
+    store: _transform.settingsStore,
+  );
+
+  /// XP 开机屏计时：只在启动阶段武装（见 _armXpBootTimers），
+  /// 运行中变身不弹开机屏。
+  bool _xpBootArmed = false;
+  bool _xpMinElapsed = false;
+  bool _xpMaxElapsed = false;
+  Timer? _xpMinTimer;
+  Timer? _xpMaxTimer;
+
   /// 底栏编辑态（长按页签进入）：拖动排序、点角标隐藏。
   bool _editingNav = false;
   bool _backendReady = false;
@@ -803,6 +861,15 @@ class _RootShellState extends State<RootShell>
     );
     _bottomNavPrefs.addListener(_onBottomNavChanged);
     unawaited(_bottomNavPrefs.load());
+    // 变身面接线（S3）：冷启已处于变身态（读账先于挂载完成）
+    // 时把包底栏/桌面偏好按包账读回并武装 XP 开机屏计时。
+    _transform.stateListenable.addListener(_onTransformChanged);
+    _packBottomNav.addListener(_onBottomNavChanged);
+    if (_transform.isTransformed) {
+      unawaited(_packBottomNav.load());
+      unawaited(_desktopPrefs.load());
+      _armXpBootTimers();
+    }
     _startBackend();
     // 挂机游戏服务早启动：进游戏页之前定时器就跑起来，
     // 切到影视区看视频时修为与元宝照涨。
@@ -821,10 +888,109 @@ class _RootShellState extends State<RootShell>
     if (mounted) setState(() {});
   }
 
+  /// 变身状态变化：重建壳层切面；切到变身包时把包底栏/桌面
+  /// 偏好按新账读回（切包前 manager 已先行把设置账切到包账）。
+  /// 读账迟到（装配超时后在后台完成）且启动门还没过时，仍算
+  /// 冷启阶段，补武装 XP 开机屏计时；门已全过的运行中变身
+  /// 不武装、不弹开机屏。
+  void _onTransformChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (!_transform.isTransformed) return;
+    unawaited(_packBottomNav.load());
+    unawaited(_desktopPrefs.load());
+    final stillBooting =
+        !_profileChecked || (!_backendReady && _backendError == null);
+    if (stillBooting) _armXpBootTimers();
+  }
+
+  /// 武装 XP 开机屏的最短/最长计时（只武装一次）：最短到点后
+  /// 允许撤屏（与启动门取晚者），最长到点强制撤屏交回既有
+  /// 启动流，开机屏绝不许拖住冷启。
+  void _armXpBootTimers() {
+    if (_xpBootArmed) return;
+    _xpBootArmed = true;
+    _xpMinTimer = Timer(xpBootMinDisplay, () {
+      if (mounted) setState(() => _xpMinElapsed = true);
+    });
+    _xpMaxTimer = Timer(xpBootMaxDisplay, () {
+      if (mounted) setState(() => _xpMaxElapsed = true);
+    });
+  }
+
+  /// 首页脸：变身包激活且布局键为火蚁桌面时换桌面首页，其余
+  /// 一律现行 HomePage——未变身/恢复内置零变化。
+  Widget _homeFace({required bool desktop}) {
+    if (_transform.isTransformed &&
+        _transform.homeLayoutKey == 'huoyi_win7_desktop') {
+      return HuoyiDesktopHome(
+        entries: huoyiDesktopEntries(
+          actressUnlocked:
+              CultivationService.instance.snapshot.unlockedActressLibrary,
+        ),
+        prefs: _desktopPrefs,
+        currentTabId: _pageTabIds[desktop ? desktopTab.value : _index],
+        packName: _transform.activePack.name,
+        neon: _transform.themeKey == 'huoyi_neon',
+        onEntryTap: (entry) => _onDesktopEntryTap(entry, desktop: desktop),
+      );
+    }
+    return desktop
+        ? const HomePage()
+        : HomePage(scrollController: _homeScroll);
+  }
+
+  /// 桌面入口分发：页签入口切页签，功能入口开本壳真实页面。
+  /// 插件市场在本壳是「我的」页内的市场区（无独立页），落到
+  /// 我的页签，不假装有独立市场页。
+  void _onDesktopEntryTap(HuoyiDesktopEntry entry, {required bool desktop}) {
+    final tabId = entry.tabId;
+    if (tabId != null) {
+      final index = _pageTabIds.indexOf(tabId);
+      if (index < 0) return;
+      if (desktop) {
+        desktopTab.value = index;
+      } else {
+        _selectTab(index);
+      }
+      return;
+    }
+    switch (entry.actionId) {
+      case 'search':
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const SearchPage()),
+        );
+      case 'settings':
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const SettingsPage()),
+        );
+      case 'transform':
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => TransformPackPage(manager: _transform.manager),
+          ),
+        );
+      case 'market':
+        final mine = _pageTabIds.indexOf('mine');
+        if (desktop) {
+          desktopTab.value = mine;
+        } else {
+          _selectTab(mine);
+        }
+    }
+  }
+
   /// 编辑态点角标隐藏页签：被守卫拦下（只剩最后一个可见页签）
   /// 时给中文提示。
   Future<void> _onHideNavTab(String id) async {
-    final ok = await _bottomNavPrefs.hide(id);
+    // 隐藏落当前生效的底栏账：变身时是包账、平时是内置账。
+    final BottomNavStore store = _transform.isTransformed
+        ? _packBottomNav
+        : _bottomNavPrefs;
+    final ok = await store.hide(id);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('至少保留一个页签')),
@@ -1104,6 +1270,12 @@ class _RootShellState extends State<RootShell>
       _onCultivationChanged,
     );
     _bottomNavPrefs.removeListener(_onBottomNavChanged);
+    _transform.stateListenable.removeListener(_onTransformChanged);
+    _packBottomNav.removeListener(_onBottomNavChanged);
+    _xpMinTimer?.cancel();
+    _xpMaxTimer?.cancel();
+    _packBottomNav.dispose();
+    _desktopPrefs.dispose();
     _homeScroll.dispose();
     _flipController.dispose();
     super.dispose();
@@ -1111,6 +1283,20 @@ class _RootShellState extends State<RootShell>
 
   @override
   Widget build(BuildContext context) {
+    // XP 开机屏（S3）：只在变身包激活的冷启阶段盖住启动门，
+    // 最短时长满且门全过、或最长时长到点即撤屏，交回下面既有
+    // 启动流（加载/创建档/降级横幅一字不改）；未变身恒不出现。
+    final bootGatesPending =
+        !_profileChecked || (!_backendReady && _backendError == null);
+    if (shouldShowXpBoot(
+      packActive: _transform.isTransformed,
+      armed: _xpBootArmed,
+      gatesPending: bootGatesPending,
+      minDisplayElapsed: _xpMinElapsed,
+      maxDisplayElapsed: _xpMaxElapsed,
+    )) {
+      return XpBootScreen(appName: _transform.activePack.name);
+    }
     // 硬门槛：读盘没核对完先显示加载；核对完未建档时只显示全屏创建人物
     // 界面（创建页自带 PopScope 禁返回，没有跳过/关闭），建档落盘后
     // 快照监听会重建、自动进主界面；本地服务在后台照常启动。
@@ -1160,7 +1346,7 @@ class _RootShellState extends State<RootShell>
                   onOpenDramaTab: () => desktopTab.value = 2,
                   onSwitchToVideo: () => _flipToTab(3),
                 ),
-                const HomePage(),
+                _homeFace(desktop: true),
                 DramaPage(active: index == 2),
                 _actressLibraryTab(),
                 const LivePage(),
@@ -1198,9 +1384,14 @@ class _RootShellState extends State<RootShell>
     final navUnselectedColor = eink
         ? Colors.black
         : (glassDark ? Colors.white.withValues(alpha: 0.65) : palette.muted);
+    // 底栏账源（S3）：变身包生效时底栏读包账那套布局，恢复
+    // 内置自动切回内置账，两套布局随包并存、互不覆盖。
+    final BottomNavStore navStore = _transform.isTransformed
+        ? _packBottomNav
+        : _bottomNavPrefs;
     final navBar = EditableBottomNavBar(
       tabs: bottomNavTabDefs(
-        _bottomNavPrefs.visibleIds,
+        navStore.visibleIds,
         actressUnlocked: actressUnlocked,
       ),
       // 当前页页签已被隐藏时 _pageTabIds[_index] 不在可见列表里，
@@ -1219,7 +1410,7 @@ class _RootShellState extends State<RootShell>
       onSelect: (id) => _selectTab(_pageTabIds.indexOf(id)),
       onEnterEdit: () => setState(() => _editingNav = true),
       onHide: (id) => unawaited(_onHideNavTab(id)),
-      onMove: (id, target) => unawaited(_bottomNavPrefs.move(id, target)),
+      onMove: (id, target) => unawaited(navStore.move(id, target)),
     );
 
     // 编辑态工具条：坐在 dock 上方的一条深色圆角条。
@@ -1248,7 +1439,11 @@ class _RootShellState extends State<RootShell>
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute<void>(
-                builder: (_) => const BottomNavManagePage(),
+                // 变身时管理页编辑的是包账那套布局（注入包账
+                // 实现）；未变身传 null 走内置单例原口径。
+                builder: (_) => BottomNavManagePage(
+                  prefs: _transform.isTransformed ? _packBottomNav : null,
+                ),
               ),
             ),
             child: const Text('管理'),
@@ -1331,9 +1526,7 @@ class _RootShellState extends State<RootShell>
                 onOpenDramaTab: () => setState(() => _index = 2),
                 onSwitchToVideo: () => _flipToTab(3),
               ),
-              HomePage(
-                scrollController: _homeScroll,
-              ),
+              _homeFace(desktop: false),
               DramaPage(active: _index == 2),
               _actressLibraryTab(),
               const LivePage(),

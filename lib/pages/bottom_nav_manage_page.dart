@@ -18,8 +18,9 @@ import 'package:fqapp/widgets/xp/xp_dialog.dart';
 class BottomNavManagePage extends StatefulWidget {
   const BottomNavManagePage({super.key, this.prefs, this.actressUnlocked});
 
-  /// 可注入（测试用）；缺省用全局单例。
-  final BottomNavPrefs? prefs;
+  /// 可注入（测试用）；缺省用全局单例。变身包生效时壳层注入
+  /// 变身账实现，本页编辑的就是包账那套布局，不串内置账。
+  final BottomNavStore? prefs;
 
   /// 可注入（测试用）；缺省读修仙快照。
   final bool? actressUnlocked;
@@ -29,7 +30,7 @@ class BottomNavManagePage extends StatefulWidget {
 }
 
 class _BottomNavManagePageState extends State<BottomNavManagePage> {
-  BottomNavPrefs get _prefs => widget.prefs ?? BottomNavPrefs.instance;
+  BottomNavStore get _prefs => widget.prefs ?? BottomNavPrefs.instance;
 
   bool get _actressUnlocked =>
       widget.actressUnlocked ??
