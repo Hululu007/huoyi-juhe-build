@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 
 import 'app_log.dart';
+import 'core_library_manager.dart';
 
 typedef _OpenNative = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _Open = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -15,8 +16,12 @@ String desktopCoreLibraryPath() {
   final bundled = File(
     '${File(Platform.resolvedExecutable).parent.path}/fqapi_core.dll',
   );
-  if (bundled.existsSync()) return bundled.path;
-  return File('rust/target/release/fqapi_core.dll').absolute.path;
+  if (bundled.existsSync()) {
+    return CoreLibraryManager.instance.resolveDesktopLibraryPath(bundled.path);
+  }
+  return CoreLibraryManager.instance.resolveDesktopLibraryPath(
+    File('rust/target/release/fqapi_core.dll').absolute.path,
+  );
 }
 
 /// A failed media session open. [message] is a fixed user-facing string from
