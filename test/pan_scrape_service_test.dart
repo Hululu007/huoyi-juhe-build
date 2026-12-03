@@ -161,9 +161,9 @@ void main() {
       expect(s.javdbImageCdnRewrite, isFalse);
     });
 
-    test('分类定稿 12 类默认全勾', () {
-      expect(panScrapeCategories.length, 12);
-      expect(s.enabledCategories.length, 12);
+    test('分类定稿 13 类默认全勾（S6 加自拍类）', () {
+      expect(panScrapeCategories.length, 13);
+      expect(s.enabledCategories.length, 13);
       expect(
         s.enabledCategories,
         containsAll(PanScrapeDefaults.defaultEnabledCategories),
@@ -575,7 +575,8 @@ void main() {
       expect(grouped['coded']!.length, 28); // MDCx 26 + r18dev + thejavdb
       expect(grouped['uncensored']!.length, 5);
       expect(grouped['fc2']!.length, 4);
-      expect(grouped['domestic']!.length, 3);
+      // S6：guochan 站（国产/自拍标题检索）入国产成人组，3→4。
+      expect(grouped['domestic']!.length, 4);
     });
   });
 }
