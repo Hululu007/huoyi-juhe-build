@@ -106,8 +106,11 @@ class _CoreLibraryPageState extends State<CoreLibraryPage> {
                   icon: CupertinoIcons.square_stack_3d_up,
                   iconTile: true,
                   title: '当前核心',
+                  // 市场导入的核心带核心名称（日记 importedName，与
+                  // 市场卡、变身包清单同源），有名字先显名字。
                   subtitle:
-                      '${state.version == null ? state.activeSourceLabel : '${state.activeSourceLabel} · ${state.version}'}'
+                      '${state.importedDisplayName == null ? state.activeSourceLabel : '${state.activeSourceLabel} · ${state.importedDisplayName}'}'
+                      '${state.version == null ? '' : ' · ${state.version}'}'
                       '${state.importedInterface == null ? '' : ' · 接口 ${state.importedInterface!.label}'}',
                   trailing: state.pendingRestart ? const Text('待重启') : null,
                 ),

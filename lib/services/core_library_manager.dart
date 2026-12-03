@@ -89,6 +89,7 @@ class CoreLibraryState {
     this.activeSource = CoreLibrarySource.bundled,
     this.version,
     this.importedFileName,
+    this.importedDisplayName,
     this.importedInterface,
     this.pendingRestart = false,
     this.recoveryNotice = false,
@@ -98,6 +99,12 @@ class CoreLibraryState {
   final CoreLibrarySource activeSource;
   final String? version;
   final String? importedFileName;
+
+  /// 核心名称（给人看的显示名）：市场下载导入时由市场条目的 `name`
+  /// 字段同源写进日记（与变身包清单的 [TransformPackManifest.name]
+  /// 同一口径），设置-核心库页与市场卡显示同一个名字；文件选择器
+  /// 手动导入没有市场名，此值为 null，页面回退到来源标签。
+  final String? importedDisplayName;
 
   /// Interface attribution of the selected import （自研（主）/上游（兼容）);
   /// null while the bundled core is selected.
@@ -248,7 +255,16 @@ class CoreLibraryManager {
   /// Copies, validates and stages a core without changing the active runtime.
   /// The settings UI must ask the user whether to restart now or apply it on
   /// the next ordinary launch after this future succeeds.
-  Future<CoreLibraryImportResult> importCoreFile(XFile candidate) async {
+  ///
+  /// [displayName] is the market core name, passed only by the market
+  /// download path ([importDownloadedCore]): it is journaled alongside
+  /// the import so the settings page and the market card show one and
+  /// the same name. A file-picker import passes nothing and clears any
+  /// name a previous market import left behind.
+  Future<CoreLibraryImportResult> importCoreFile(
+    XFile candidate, {
+    String? displayName,
+  }) async {
     final target = _currentTarget();
     final backend = await _backendDir();
     final extension = switch (target) {
@@ -288,6 +304,11 @@ class CoreLibraryManager {
         ..['importedVersion'] = null
         ..['interface'] = interfaceKind.name
         ..['recoveryNotice'] = false;
+      if (displayName != null && displayName.trim().isNotEmpty) {
+        saved['importedName'] = displayName.trim();
+      } else {
+        saved.remove('importedName');
+      }
       try {
         await _writeState(saved);
       } catch (_) {
@@ -343,8 +364,10 @@ class CoreLibraryManager {
   /// entry the future market path (inventory item C) must use: there is
   /// deliberately no second validation, journal or rollback implementation
   /// for downloads.
-  Future<CoreLibraryImportResult> importDownloadedCore(File stagedFile) =>
-      importCoreFile(XFile(stagedFile.path));
+  Future<CoreLibraryImportResult> importDownloadedCore(
+    File stagedFile, {
+    String? displayName,
+  }) => importCoreFile(XFile(stagedFile.path), displayName: displayName);
 
   Future<Directory> _backendDir() async {
     final existing = _backendDirectory;
@@ -430,6 +453,7 @@ class CoreLibraryManager {
       ..['attempting'] = false
       ..remove('importedFile')
       ..remove('importedVersion')
+      ..remove('importedName')
       ..['recoveryNotice'] = false;
     await _writeState(saved);
     _publish(saved);
@@ -500,6 +524,8 @@ class CoreLibraryManager {
             'activeVersion': decoded['activeVersion'],
           if (decoded['importedVersion'] is String)
             'importedVersion': decoded['importedVersion'],
+          if (decoded['importedName'] is String)
+            'importedName': decoded['importedName'],
           if (decoded['interface'] is String) 'interface': decoded['interface'],
           'recoveryNotice': decoded['recoveryNotice'] == true,
         };
@@ -562,6 +588,9 @@ class CoreLibraryManager {
           : CoreLibrarySource.imported,
       version: activeVersion,
       importedFileName: importedName,
+      importedDisplayName: importedName == null
+          ? null
+          : saved['importedName'] as String?,
       importedInterface: importedName == null
           ? null
           : CoreInterfaceKind.values.asNameMap()[saved['interface']] ??

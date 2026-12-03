@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../../services/core_library_binary.dart';
 import '../../services/core_library_manager.dart';
 import '../../services/core_market.dart';
+import '../../services/fxp/market_core.dart';
 import '../../services/fxp/plugin_market_store.dart';
 import '../xp/xp_window_kit.dart';
 
@@ -91,6 +92,9 @@ class XpInstallProgressDialog extends StatelessWidget {
 /// 卡片带兼容点（market_compat.dart）：绿点 = 鸿蒙影视能用，红点 =
 /// 不能用（鸿蒙 DS 原生条目与本应用没消费端的载荷形态），红点卡
 /// 下行写原因、点「不支持」看全文，点装仍走统一判定拒装。
+/// 索引的 cores 段另成「核心库」一节（分类条与「全部插件」附节）：
+/// 核心卡显核心名称/版本/指纹归属，不挂兼容点；点装走核心导入链
+/// （预检→下载→验校验→契约预检→同链导入→提示重启生效）。
 class PluginMarketSection extends StatefulWidget {
   const PluginMarketSection({super.key});
 
@@ -103,7 +107,9 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   final TextEditingController _search = TextEditingController();
 
   List<MarketPluginEntry> _entries = const [];
+  List<MarketCoreEntry> _coreEntries = const [];
   Map<String, String> _installed = const {};
+  Map<String, String> _installedCores = const {};
   bool _loading = true;
   String _category = '全部插件';
   String _keyword = '';
@@ -141,10 +147,13 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     try {
       final entries = await _store.load(refresh: refresh);
       final installed = await _store.installedVersions();
+      final installedCores = await _store.installedCoreVersions();
       if (!mounted) return;
       setState(() {
         _entries = entries;
+        _coreEntries = _store.coreEntries;
         _installed = installed;
+        _installedCores = installedCores;
         _loading = false;
       });
       // 本地缓存先出结果、页面立刻可用；再用空闲时间静默刷一次索引，
@@ -161,13 +170,18 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     try {
       final entries = await _store.load(refresh: true);
       final installed = await _store.installedVersions();
+      final installedCores = await _store.installedCoreVersions();
       if (!mounted) return;
       final changed = entries.length != _entries.length ||
-          installed.length != _installed.length;
+          installed.length != _installed.length ||
+          _store.coreEntries.length != _coreEntries.length ||
+          installedCores.length != _installedCores.length;
       if (!changed) return;
       setState(() {
         _entries = entries;
+        _coreEntries = _store.coreEntries;
         _installed = installed;
+        _installedCores = installedCores;
       });
     } catch (_) {
       // 静默刷新失败就继续用缓存，不打扰用户。
@@ -192,7 +206,21 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     for (final name in names) {
       if (!list.contains(name)) list.add(name);
     }
+    // 核心库是索引里独立的 cores 段（不是插件分类）：有核心条目
+    // 才出这个分类，点进去只看核心（见 build 的核心库段）。
+    if (_coreEntries.isNotEmpty) list.add('核心库');
     return list;
+  }
+
+  /// 核心库段的可见条目：只按搜索词过滤（核心不归插件分类管）。
+  List<MarketCoreEntry> get _visibleCores {
+    final keyword = _keyword.trim().toLowerCase();
+    if (keyword.isEmpty) return _coreEntries;
+    return _coreEntries
+        .where((entry) =>
+            entry.name.toLowerCase().contains(keyword) ||
+            entry.pluginId.toLowerCase().contains(keyword))
+        .toList(growable: false);
   }
 
   List<MarketPluginEntry> get _visible {
@@ -254,6 +282,247 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(outcome.message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  /// 核心点装：进度窗与插件安装同形态；导入成功后给「立即重启
+  /// 生效 / 下次打开时生效」二选一（与设置-核心库页同口径）——
+  /// 核心只在新进程里顶班，装完不重启等于还没换上。
+  Future<void> _installCore(MarketCoreEntry entry) async {
+    final busyKey = 'core:${entry.pluginId}';
+    if (_busyId.isNotEmpty) return;
+    setState(() => _busyId = busyKey);
+    final progress = ValueNotifier<double>(0);
+    final label = ValueNotifier<String>('准备导入…');
+    var dialogOpen = true;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => XpInstallProgressDialog(
+          title: '正在导入 ${entry.name}',
+          progress: progress,
+          label: label,
+        ),
+      ).then((_) => dialogOpen = false),
+    );
+
+    MarketInstallOutcome outcome;
+    try {
+      outcome = await _store.installCore(
+        entry,
+        onProgress: (value, text) {
+          progress.value = value;
+          label.value = text;
+        },
+      );
+    } catch (error) {
+      outcome = MarketInstallOutcome(ok: false, message: '导入失败：$error');
+    }
+    progress.value = 1;
+    label.value = outcome.ok ? '导入完成' : outcome.message;
+
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    if (dialogOpen && mounted) Navigator.of(context, rootNavigator: true).pop();
+    progress.dispose();
+    label.dispose();
+    if (!mounted) return;
+    setState(() => _busyId = '');
+    await _load();
+    if (!mounted) return;
+    if (!outcome.ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(outcome.message),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    final restart = await showDialog<bool>(
+      context: context,
+      builder: (_) => _XpConfirmDialog(
+        title: '核心已导入',
+        message: '「${entry.name}」已验证并导入。请选择何时生效：立即重启，'
+            '或下次打开 App 时自动顶班。当前运行中的核心不会被替换。',
+        confirmText: '立即重启',
+        cancelText: '下次打开时',
+      ),
+    );
+    if (restart != true || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('已保存导入核心，下次打开 App 时生效'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
+    final restarted = await CoreLibraryManager.instance.restartNow();
+    if (!restarted && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('当前平台无法安全自动重启，导入核心将在下次打开时生效'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  void _showCoreImported(MarketCoreEntry entry) {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => _XpConfirmDialog(
+          title: '这颗核心已导入',
+          message: '「${entry.name}」核心 v${entry.coreVersion} 已在核心库里。'
+              '去「设置 → 核心库」可以查看当前核心或恢复内置核心。',
+          confirmText: '知道了',
+          hideCancel: true,
+        ),
+      ),
+    );
+  }
+
+  /// 核心库一节（「全部插件」下的附节）：节头 + 核心卡网格。
+  Widget _sharedCoreSection(List<MarketCoreEntry> cores) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(14, 10, 12, 0),
+          child: Row(
+            children: [
+              Icon(Icons.memory, size: 15, color: Colors.white70),
+              SizedBox(width: 6),
+              Text(
+                '核心库',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white70,
+                ),
+              ),
+            ],
+          ),
+        ),
+        _coreGrid(cores),
+      ],
+    );
+  }
+
+  Widget _coreGrid(List<MarketCoreEntry> cores) {
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        const gap = 8.0;
+        const padding = 24.0;
+        final cardWidth = (constraints.maxWidth - padding - gap) / 2;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final entry in cores)
+                SizedBox(
+                  width: cardWidth,
+                  height: cardWidth / 2.3,
+                  child: _coreCard(entry),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 核心卡：主行核心名称（必填字段，不许显文件名）、右上指纹
+  /// 归属；下行「核心版本 · 指纹 · ABI」+ 安装键。核心不进插件
+  /// 兼容点口径，卡上不挂红绿点。
+  Widget _coreCard(MarketCoreEntry entry) {
+    final installedVersion = _installedCores[entry.pluginId];
+    final isCurrent = installedVersion == entry.coreVersion;
+    final busy = _busyId == 'core:${entry.pluginId}';
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.1,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    entry.name,
+                    key: ValueKey('core-market-name-${entry.pluginId}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      height: 1.15,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  entry.attributionLabel,
+                  maxLines: 1,
+                  style: const TextStyle(fontSize: 9, color: Colors.white38),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '核心 v${entry.coreVersion} · 指纹 ${entry.fingerprint}'
+                    ' · ${entry.abi}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      color: Colors.white38,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                if (busy)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  XpSilverButton(
+                    label: isCurrent
+                        ? '已导入'
+                        : installedVersion != null
+                            ? '更新'
+                            : '安装',
+                    width: 52,
+                    height: 24,
+                    fontSize: 11,
+                    onTap: isCurrent
+                        ? () => _showCoreImported(entry)
+                        : () => unawaited(_installCore(entry)),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -389,6 +658,8 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
+    final cores = _visibleCores;
+    final coreMode = _category == '核心库';
     final installedEntries = _entries
         .where((entry) => _isInstalled(entry))
         .toList(growable: false);
@@ -419,20 +690,39 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
             _categoryBar(),
             if (_category == '内核')
               _coreSection()
-            else if (visible.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 22),
-                child: Center(
-                  child: Text(
-                    '这个分类下没有插件',
-                    style: TextStyle(color: Colors.white54, fontSize: 12),
+            else if (coreMode)
+              // 核心库分类：只铺核心卡，插件网格与已装插件列表不掺。
+              if (cores.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 22),
+                  child: Center(
+                    child: Text(
+                      '核心库里还没有条目',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
                   ),
-                ),
-              )
-            else
-              _grid(visible),
-            if (installedEntries.isNotEmpty && _category != '内核')
-              _installedBlock(installedEntries),
+                )
+              else
+                _coreGrid(cores)
+            else ...[
+              if (visible.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 22),
+                  child: Center(
+                    child: Text(
+                      '这个分类下没有插件',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ),
+                )
+              else
+                _grid(visible),
+              // 「全部插件」下附核心库一节（同一仓库、另一段）。
+              if (_category == '全部插件' && cores.isNotEmpty)
+                _sharedCoreSection(cores),
+              if (installedEntries.isNotEmpty)
+                _installedBlock(installedEntries),
+            ],
           ],
         ],
       ),

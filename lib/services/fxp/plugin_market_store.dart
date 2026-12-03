@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_update.dart';
+import '../core_library_manager.dart';
 import '../idj_plugin_store.dart';
 import '../live_subscriptions.dart';
 import '../public_folder.dart';
@@ -16,6 +17,7 @@ import '../source_registry.dart';
 import 'ds_packages.dart';
 import 'fxp_package.dart';
 import 'market_compat.dart';
+import 'market_core.dart';
 
 /// 插件市场（鸿蒙口径的市场界面 + 凡人自己的落地方式）。
 ///
@@ -31,6 +33,12 @@ import 'market_compat.dart';
 ///
 /// 索引缓存落 SharedPreferences，断网时用上一次的；下载按条目 sha256
 /// 校验，哈希不符拒装（损坏包不落盘）。
+///
+/// 索引顶层另有 `cores` 数组（核心库段，C 件）：旧版解析只读
+/// `plugins`、不认这段；核心条目走 [MarketCoreEntry] 严校验模型，
+/// 与插件条目分开存放、分开计数（不进插件兼容点口径），点装走
+/// [installCore]——预检与导入全部经导入核心批 B 的共用接口
+/// （checkCoreContract / importDownloadedCore），不另起校验。
 ///
 /// DS 原生条目（带 `type` 字段）中已支持的三形态走各自的分发
 /// （DS 插件支持第一批，校验口径是 DS 登记的 md5，见 ds_packages）：
@@ -196,6 +204,19 @@ class PluginMarketStore {
   @visibleForTesting
   static AppUpdateBridge? appUpdateBridgeForTest;
 
+  /// 测试注入：核心条目下载走它代替真实 HTTP。
+  @visibleForTesting
+  static Future<List<int>?> Function(MarketCoreEntry entry)?
+      coreDownloadBytesForTest;
+
+  /// 测试注入：核心点装预检的本机 ABI（缺省走 Abi.current()）。
+  @visibleForTesting
+  static String? coreAbiForTest;
+
+  /// 测试注入：核心点装预检的当前壳版本（缺省走更新桥 appInfo）。
+  @visibleForTesting
+  static AppVersion? coreShellVersionForTest;
+
   @visibleForTesting
   static void resetTestHooks() {
     downloadBytesForTest = null;
@@ -203,13 +224,20 @@ class PluginMarketStore {
     dsAllFilesAccessForTest = null;
     dsRequestAccessForTest = null;
     appUpdateBridgeForTest = null;
+    coreDownloadBytesForTest = null;
+    coreAbiForTest = null;
+    coreShellVersionForTest = null;
   }
 
   List<MarketPluginEntry> _entries = const <MarketPluginEntry>[];
+  List<MarketCoreEntry> _coreEntries = const <MarketCoreEntry>[];
   String _indexName = '';
   bool _loading = false;
 
   List<MarketPluginEntry> get entries => _entries;
+
+  /// 核心库段条目（与插件条目分开：不进兼容点计数）。
+  List<MarketCoreEntry> get coreEntries => _coreEntries;
   String get indexName => _indexName;
   bool get loading => _loading;
 
@@ -284,6 +312,33 @@ class PluginMarketStore {
     await prefs.setString(_installedKey, jsonEncode(value));
   }
 
+  /// 市场装过的核心记录：pluginId → coreVersion。与插件的已装表
+  /// 分开存（核心的真账本是核心日记，这里只记市场卡要显的
+  /// 「已导入哪一版」）；记录损坏当没装过。
+  static const String _coreInstalledKey = 'fxp_market_cores_installed_v1';
+
+  Future<Map<String, String>> installedCoreVersions() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_coreInstalledKey);
+    if (raw == null || raw.isEmpty) return <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry('$k', '$v'));
+      }
+    } catch (_) {
+      // 同插件表口径：损坏当没装过。
+    }
+    return <String, String>{};
+  }
+
+  Future<void> _recordCoreInstall(MarketCoreEntry entry) async {
+    final installed = await installedCoreVersions();
+    installed[entry.pluginId] = entry.coreVersion;
+    final prefs = await _prefs;
+    await prefs.setString(_coreInstalledKey, jsonEncode(installed));
+  }
+
   /// 读索引：优先缓存，[refresh] 时走网络；网络失败回退缓存。
   Future<List<MarketPluginEntry>> load({bool refresh = false}) async {
     if (_loading) return _entries;
@@ -296,6 +351,7 @@ class PluginMarketStore {
           final parsed = _parseIndexText(cached);
           if (parsed != null) {
             _entries = parsed.plugins;
+            _coreEntries = parsed.cores;
             _indexName = parsed.name;
             return _entries;
           }
@@ -306,6 +362,7 @@ class PluginMarketStore {
         final parsed = _parseIndexText(text);
         if (parsed != null) {
           _entries = parsed.plugins;
+          _coreEntries = parsed.cores;
           _indexName = parsed.name;
           await prefs.setString(_cacheKey, text);
           return _entries;
@@ -316,6 +373,7 @@ class PluginMarketStore {
         final parsed = _parseIndexText(cached);
         if (parsed != null) {
           _entries = parsed.plugins;
+          _coreEntries = parsed.cores;
           _indexName = parsed.name;
           return _entries;
         }
@@ -326,7 +384,11 @@ class PluginMarketStore {
     }
   }
 
-  ({String name, List<MarketPluginEntry> plugins})? _parseIndexText(String text) {
+  ({
+    String name,
+    List<MarketPluginEntry> plugins,
+    List<MarketCoreEntry> cores,
+  })? _parseIndexText(String text) {
     try {
       final decoded = jsonDecode(text);
       if (decoded is! Map) return null;
@@ -338,9 +400,22 @@ class PluginMarketStore {
         final entry = MarketPluginEntry.fromJson(Map<String, dynamic>.from(row));
         if (entry != null) plugins.add(entry);
       }
+      // cores 段：没有这段的旧索引按空段处理；段内条目走严校验，
+      // 缺核心名称等必填字段的条目整条丢弃（判无效，不顶替）。
+      final cores = <MarketCoreEntry>[];
+      final coreRows = decoded['cores'];
+      if (coreRows is List) {
+        for (final row in coreRows) {
+          if (row is! Map) continue;
+          final entry =
+              MarketCoreEntry.fromJson(Map<String, dynamic>.from(row));
+          if (entry != null) cores.add(entry);
+        }
+      }
       return (
         name: '${decoded['name'] ?? '插件市场'}',
         plugins: plugins,
+        cores: cores,
       );
     } catch (_) {
       return null;
@@ -419,6 +494,130 @@ class PluginMarketStore {
     onProgress?.call(0.75, '正在释放文件…');
     return _installFxpPackage(parsed.manifest, parsed.files, entry,
         onProgress: onProgress);
+  }
+
+  /// 安装一个核心条目（核心库段）：顺序钉死——
+  /// 1. 元数据预检（下载前）：指纹查注册表、ABI 对本机、壳版本
+  ///    范围对当前 App，不符直接中文拦下，不浪费下载；
+  /// 2. 下载 → sha256 验校验值；
+  /// 3. 落临时文件后走 B 的共用预检 [CoreLibraryManager.checkCoreContract]
+  ///    对真文件验契约（条目自报指纹与芯自报不一致在这里现形）；
+  /// 4. 走 B 的 [CoreLibraryManager.importDownloadedCore] 同链导入
+  ///    （与选文件导入同一套校验/日记/回滚），核心名称同源写进
+  ///    日记；生效要重启，由界面在成功后给二选一。
+  Future<MarketInstallOutcome> installCore(
+    MarketCoreEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    onProgress?.call(0.02, '正在核对核心…');
+    if (entry.interfaceKind == null) {
+      return MarketInstallOutcome(
+        ok: false,
+        message: '核心接口与当前 App 不兼容：这颗核心的指纹不在本机登记内，已拦下',
+      );
+    }
+    final abi = coreAbiForTest ?? currentCoreAbi();
+    if (abi.isEmpty || abi != entry.abi) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '核心库架构与本机不匹配，已拦下',
+      );
+    }
+    if (entry.shellCompat.isNotEmpty) {
+      final shell = coreShellVersionForTest ??
+          await (appUpdateBridgeForTest ?? AppUpdateBridge.instance)
+              .currentVersion();
+      if (!coreShellCompatAllows(entry.shellCompat, shell)) {
+        return MarketInstallOutcome(
+          ok: false,
+          message: '这颗核心不适用于当前 App 版本（需要 ${entry.shellCompat}），已拦下',
+        );
+      }
+    }
+    final bytes = await _downloadCoreBytes(entry, onProgress: onProgress);
+    if (bytes == null) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '下载失败，检查网络后重试',
+      );
+    }
+    onProgress?.call(0.55, '正在校验文件…');
+    if (sha256.convert(bytes).toString() != entry.sha256) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '文件校验没通过，已放弃安装',
+      );
+    }
+    File? staged;
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory('${support.path}/market_core_staging');
+      await dir.create(recursive: true);
+      final extension = Platform.isWindows
+          ? 'dll'
+          : Platform.isMacOS
+              ? 'dylib'
+              : 'so';
+      staged = File('${dir.path}/${entry.pluginId}.$extension');
+      await staged.writeAsBytes(bytes, flush: true);
+      onProgress?.call(0.7, '正在验核心契约…');
+      final manager = CoreLibraryManager.instance;
+      // 预检对真文件开库读指纹：与导入链里第四关同口径、同文案。
+      manager.checkCoreContract(staged.path);
+      onProgress?.call(0.85, '正在导入核心…');
+      final result = await manager.importDownloadedCore(
+        staged,
+        displayName: entry.name,
+      );
+      await _recordCoreInstall(entry);
+      return MarketInstallOutcome(
+        ok: true,
+        message: result.pendingRestart
+            ? '「${entry.name}」已导入，重启 App 后生效'
+            : '「${entry.name}」已导入',
+      );
+    } on CoreLibraryImportException catch (error) {
+      return MarketInstallOutcome(ok: false, message: error.message);
+    } catch (_) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '导入核心失败，请稍后重试',
+      );
+    } finally {
+      try {
+        if (staged != null && await staged.exists()) await staged.delete();
+      } catch (_) {
+        // 临时文件删不掉不影响导入结果（导入链已把芯拷进私有目录）。
+      }
+    }
+  }
+
+  Future<List<int>?> _downloadCoreBytes(
+    MarketCoreEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    final injected = coreDownloadBytesForTest;
+    if (injected != null) return injected(entry);
+    final base = Uri.parse(kPluginMarketIndexUrl);
+    final target = base.resolve(entry.url).toString();
+    for (final url in <String>[
+      target,
+      for (final proxy in kPluginMarketProxies) '$proxy$target',
+    ]) {
+      try {
+        onProgress?.call(0.1, '正在下载…');
+        final res = await http
+            .get(Uri.parse(url))
+            .timeout(const Duration(seconds: 45));
+        if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+          onProgress?.call(0.5, '下载完成');
+          return res.bodyBytes;
+        }
+      } catch (_) {
+        // 换下一个前缀。
+      }
+    }
+    return null;
   }
 
   Future<List<int>?> _download(
