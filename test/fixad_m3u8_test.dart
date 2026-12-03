@@ -263,6 +263,7 @@ live102.ts
         EpisodeVariant(
           name: '高清',
           url: url.replaceFirst('1.m3u8', '1-hd.m3u8'),
+          keyHex: '',
           height: 720,
         ),
       ],

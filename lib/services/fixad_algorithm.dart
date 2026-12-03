@@ -143,7 +143,7 @@ var m3u8 = await reqContent(m3u8Url, followRedirects: true);
 // master playlist（无 #EXTINF）不在此拦截——走嵌套跟进+绝对化。
 if (!m3u8.contains('#EXTM3U')) {
 logs.add('fixad: 非 m3u8 内容，原样返回');
-return (text: m3u8, removedTs: 0, removedSec: 0, logs: logs);
+return (text: m3u8, removedTs: 0, removedSec: 0.0, logs: logs);
 }
 m3u8 = m3u8.replaceAll(RegExp(r'\n+'), '\n');
 final lines = m3u8.trim().split('\n');
@@ -179,7 +179,7 @@ m3u8 = s;
 // 电视——原样返回（绝对化后的文本），不清洗不统计。
 if (s.contains('#EXTINF') &&!s.contains('#EXT-X-ENDLIST')) {
 logs.add('fixad: 电视清单（无 ENDLIST），原样返回');
-return (text: m3u8, removedTs: 0, removedSec: 0, logs: logs);
+return (text: m3u8, removedTs: 0, removedSec: 0.0, logs: logs);
 }
 var ss = s.split('\n');
 
