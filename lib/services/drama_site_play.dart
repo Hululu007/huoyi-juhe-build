@@ -8,7 +8,8 @@ import '../cloud_drive/cloud_drive_factory.dart';
 import '../models/media_item.dart';
 import '../models/playlet_comment.dart';
 import '../models/series_detail.dart';
-import '../pages/listen_mode_page.dart';
+import '../models/chapter_media.dart';
+import '../pages/audio_page.dart';
 import '../pages/pics_viewer_page.dart';
 import '../pages/kernel_player_page.dart';
 import '../pages/reader_page.dart';
@@ -16,6 +17,7 @@ import '../pages/search_page.dart';
 import '../pages/series_detail_page.dart';
 import '../pages/site_browse_page.dart';
 import '../widgets/adult_entry_gate.dart';
+import 'audio_history.dart';
 import 'cultivation.dart';
 import 'drama_playback.dart';
 import 'drama_site_content.dart';
@@ -652,22 +654,64 @@ Future<void> openDramaSitePlayback(
         ),
       );
     case PlayUrlKind.audio:
+      // F1（治 A2）：第三方听书改开番茄原生 AudioPage，不再用简易
+      // ListenModePage——定时关闭/倍速/秒级续听由原生面接管，退出
+      // 回传被丢弃、听到第几集都不落账的断链就此接上。数据只走
+      // AudioPage 既有注入点：sourceLoader 喂 EpisodeSource→
+      // AudioSource（itemId 对章节 itemId、keyHex 透传；第三方源
+      // 无音色数据，toneId 不编造、页面恒默认音色）。
+      final audioBookId = 'engine:$siteId:$seriesId';
+      var audioStart = safeIndex;
+      try {
+        final saved = await AudioHistory(
+          LibraryStore.instance,
+        ).load(audioBookId);
+        final resume = resumeAudioChapterIndex(saved, chapters);
+        if (resume != null && resume > audioStart) audioStart = resume;
+      } catch (_) {}
+      if (!context.mounted) return;
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => ListenModePage(
-            seriesTitle: title,
-            coverUrl: cover,
-            episodes: chapters,
-            initialIndex: safeIndex,
-            onAddToShelf: () => addToShelf(kind: shelfKind('audio')),
-            resolveSource: (chapter) async {
-              final source = await resolveSource(chapter);
-              return EpisodeSource(source.url, source.keyHex);
+          builder: (_) => AudioPage(
+            bookId: audioBookId,
+            title: title,
+            cover: cover,
+            chapters: chapters,
+            startIndex: audioStart,
+            sourceLoader: (itemId, {toneId}) async {
+              final index = chapters.indexWhere((c) => c.itemId == itemId);
+              if (index < 0) throw StateError('本集音频暂不可用');
+              final source = await resolveSource(chapters[index]);
+              return AudioSource(
+                itemId: itemId,
+                url: source.url,
+                keyHex: source.keyHex,
+              );
             },
+            // F1 前置核查（第二卷报告 §二）：AudioPage 未注入的默认
+            // 加载器里，装饰/字幕/时间轴/摘要/展开正文在注入
+            // sourceLoader 后都按页面自身约定回空、不联网；只有音色
+            // 一路仍会拿 bookId 问番茄接口（软失败兜底默认音色，但
+            // 起播要等它、最坏拖 8 秒超时）——第三方源本就无音色
+            // 数据，显式回默认音色把这一路也堵掉。版本目录
+            // （directoryLoader）只被版本切换用、入口数据来自装饰
+            // （已回空），引擎书无版本可切、不可达，不注入。
+            voicesLoader: () async => defaultAudioVoices,
           ),
         ),
       );
+      // 与小说分支同款：退出后把原生面历史里的章节位置回写
+      // EngineReadingStore——书架「继续阅读」入口对 engine 条目统一
+      // 读这本账算 startIndex，旧简易面从不写、原生面写的是自己
+      // 的 AudioHistory，不回写书架续听就断。
+      try {
+        final saved = await AudioHistory(
+          LibraryStore.instance,
+        ).load(audioBookId);
+        final resume = resumeAudioChapterIndex(saved, chapters);
+        if (resume != null) saveIndex(resume);
+      } catch (_) {}
     case PlayUrlKind.video:
       // 镜像批件③：首集源带 forceMpv（网盘光盘镜像/ISO/VOB）时
       // 强制 MPV 起播；只有真改道（用户所选核不是 MPV）才出声
