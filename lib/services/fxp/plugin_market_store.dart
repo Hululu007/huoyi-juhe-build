@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../idj_plugin_store.dart';
 import '../source_registry.dart';
 import 'fxp_package.dart';
+import 'market_compat.dart';
 
 /// 插件市场（鸿蒙口径的市场界面 + 凡人自己的落地方式）。
 ///
@@ -47,6 +48,7 @@ class MarketPluginEntry {
     required this.stations,
     required this.category,
     required this.updatedAt,
+    this.entryType = '',
   });
 
   final String pluginId;
@@ -62,26 +64,32 @@ class MarketPluginEntry {
   final String category;
   final String updatedAt;
 
+  /// 鸿蒙（DS）原生条目的形态字段（import/apk/server/source/
+  /// live）：只有 DS 条目带这个字段，FXPK 与 idj 条目为空——兼容
+  /// 判定据此分两家（见 market_compat.dart）。
+  final String entryType;
+
   /// FXPK 二进制包（市场里的 `.exe` 分发名）。
   bool get isFxp => format == 'fxp1' || url.endsWith('.exe');
 
   /// 文本插件包（`.idjplugin`）。
   bool get isIdj => !isFxp;
 
-  /// 本树能不能真的用上：只有 py 站点包与 idj 文本包有消费端。
-  bool get installable => isIdj || category == '影视' || category == '听书' ||
-      category == '短剧' || category == '小说' || category == '漫画';
+  /// 兼容判定（绿点/红点，口径见 market_compat.dart）：鸿蒙影视
+  /// 能装能用的是 py 站点包与 idj 文本包；jar/直播/模块/海阔包与
+  /// 鸿蒙（DS）原生条目在本应用没有消费端。
+  MarketCompatVerdict get marketCompat => classifyMarketCompat(
+        format: format,
+        url: url,
+        pluginId: pluginId,
+        entryType: entryType,
+      );
+
+  /// 本树能不能真的用上（= 兼容判定绿点）。
+  bool get installable => marketCompat.universal;
 
   /// 给人看的不支持原因（可装的条目返回空串）。
-  String get unsupportedReason {
-    if (installable) return '';
-    return switch (category) {
-      '直播' => '直播包需要在「直播源管理」里导入 m3u，市场这里不代装',
-      '模块' => '这是模块包（演员库/海阔），本版没有对应页面',
-      'app' || 'env' => '这是运行时组件包，不是站点插件',
-      _ => '这类插件本版没有对应的运行入口',
-    };
-  }
+  String get unsupportedReason => marketCompat.reason;
 
   static MarketPluginEntry? fromJson(Map<String, dynamic> raw) {
     final id = '${raw['pluginId'] ?? raw['id'] ?? ''}'.trim();
@@ -98,6 +106,7 @@ class MarketPluginEntry {
       stations: raw['stations'] is num ? (raw['stations'] as num).toInt() : 0,
       category: '${raw['category'] ?? ''}'.trim(),
       updatedAt: '${raw['updatedAt'] ?? ''}'.trim(),
+      entryType: '${raw['type'] ?? ''}'.trim(),
     );
   }
 }
