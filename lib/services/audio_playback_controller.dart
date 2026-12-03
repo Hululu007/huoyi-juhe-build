@@ -108,6 +108,7 @@ class _AudioPlaybackController extends ChangeNotifier
     autoAdvance: true,
     sleepMinutes: null,
     sleepAtChapterEnd: false,
+    skipPoints: AudioSkipPoints.none,
   ));
   Timer? _sleepTimer;
   Duration? _sleepRemaining;
@@ -709,14 +710,17 @@ class _AudioPlaybackController extends ChangeNotifier
           : (source.duration ?? Duration.zero) > Duration.zero
           ? source.duration!
           : savedDuration;
-      // 跳过片头只对「从头开始」生效：带进来的 resume 位置是用户的真实进度，
-      // 不能再被片头跳点覆盖。这里同步读缓存，不 await 读盘。
+      // 跳过片头对每条起播路径统一判定：新章、切集、续播、换源重播都过
+      // 这里。判定口径是「落点还在片头区间内就跳到跳点」——resume 已经
+      // 越过跳点的真实进度绝不回退，落在区间内的（含从头开始与续播到
+      // 片头里）一律向前跳到跳点。这里同步读缓存，不 await 读盘。
       _skipPoints = AudioSkipPoints(
         introSeconds: AudioPreferences.instance.skipIntroSeconds(_bookId),
         outroSeconds: AudioPreferences.instance.skipOutroSeconds(_bookId),
       );
-      final introSeek = resume <= Duration.zero
-          ? _skipPoints.introSeek(duration)
+      final introTarget = _skipPoints.introSeek(duration);
+      final introSeek = introTarget != null && resume < introTarget
+          ? introTarget
           : null;
       // 段落锚定（从本段听/从本页播放，正文没有 `<span start_time>` 的章）：
       // 阅读页算不出毫秒，把段落交给这里，用本章 /timepoints 换算起播点。
@@ -995,6 +999,7 @@ class _AudioPlaybackController extends ChangeNotifier
       autoAdvance: _autoAdvance,
       sleepMinutes: _sleepRemaining?.inMinutes,
       sleepAtChapterEnd: _sleepAtChapterEnd,
+      skipPoints: _skipPoints,
     );
   }
 
@@ -1551,6 +1556,11 @@ class _AudioPlaybackController extends ChangeNotifier
         _timeTrack = AudioTimeTrack.empty;
       });
       _settingsReady = _prepareSettings(forceToneId: toneId);
+      // 换声音版本 = 换了一本书的身份：新书的跳点只在 start() 里预热过，
+      // 这里不补读盘的话，开章时同步读到的是空缓存（0），该版本以前
+      // 存过的跳过片头/片尾会静默失效、设置面板也显示关闭。
+      await AudioPreferences.instance.ensureSkipPoints(targetId);
+      if (!_current(generation)) return;
       await _openChapter(
         start,
         restoreHistory: true,

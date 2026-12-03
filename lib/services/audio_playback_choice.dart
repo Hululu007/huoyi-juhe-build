@@ -59,7 +59,11 @@ class AudioSkipPoints {
   bool atOutro(Duration position, Duration duration) {
     if (outroSeconds <= 0 || duration <= Duration.zero) return false;
     if (position <= Duration.zero) return false;
-    return duration - position <= Duration(seconds: outroSeconds);
+    final outro = Duration(seconds: outroSeconds);
+    // 片尾设定 >= 总时长与片头同口径视为无效配置：短章（如片头曲、
+    // 预告）时长比设定还短时，第一个位置事件就会把整章跳掉。
+    if (outro >= duration) return false;
+    return duration - position <= outro;
   }
 
   @override

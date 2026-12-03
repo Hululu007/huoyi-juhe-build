@@ -215,6 +215,10 @@ typedef _MoreSnapshot = ({
   bool autoAdvance,
   int? sleepMinutes,
   bool sleepAtChapterEnd,
+  // 跳过片头/片尾必须进快照：record 是结构相等，少了这一项时改跳点
+  // 发布出的新快照与旧值相等，ValueNotifier 会吞掉通知，
+  // 「播放设置」面板就永远停在旧值（用户报「无法设置」的断点）。
+  AudioSkipPoints skipPoints,
 });
 
 typedef _RoutePlayback = ({
@@ -1453,7 +1457,7 @@ class _AudioPageState extends State<AudioPage> {
                       ),
                       // 官方 du/dq：跳过片头/片尾按书保存，默认关闭。
                       AudioSkipPointsRows(
-                        points: c.skipPoints,
+                        points: snapshot.skipPoints,
                         onChanged: (points) =>
                             unawaited(c.setSkipPoints(points)),
                       ),
