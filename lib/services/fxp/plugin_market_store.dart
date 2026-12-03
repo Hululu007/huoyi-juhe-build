@@ -497,8 +497,12 @@ class PluginMarketStore {
   }
 
   /// 安装一个核心条目（核心库段）：顺序钉死——
-  /// 1. 元数据预检（下载前）：指纹查注册表、ABI 对本机、壳版本
-  ///    范围对当前 App，不符直接中文拦下，不浪费下载；
+  /// 1. 元数据预检（下载前），三道门与凡人侧同口径同序：
+  ///    归属门 → 指纹门 → 版本门（本线另有 ABI 门，夹在指纹门与
+  ///    版本门之间）。归属门最先：两家自家芯指纹同值，指纹门
+  ///    分不出归属，外来芯必须在归属门就拒，零下载零导入；
+  ///    协议形态（protocol 非 frb）在归属门之前先拦——解析层
+  ///    已整条跳过，这里防直接构造的条目；
   /// 2. 下载 → sha256 验校验值；
   /// 3. 落临时文件后走 B 的共用预检 [CoreLibraryManager.checkCoreContract]
   ///    对真文件验契约（条目自报指纹与芯自报不一致在这里现形）；
@@ -510,6 +514,19 @@ class PluginMarketStore {
     MarketProgress? onProgress,
   }) async {
     onProgress?.call(0.02, '正在核对核心…');
+    if (entry.protocol != 'frb') {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '核心接口与当前 App 不兼容：这颗核心不是 FRB 形态，本机装不了，已拦下',
+      );
+    }
+    if (entry.isForeignShell) {
+      return MarketInstallOutcome(
+        ok: false,
+        message: '核心接口与当前 App 不兼容：这颗核心归属「${entry.shellDisplayName}」，'
+            '不是鸿蒙影视的核心，装上会缺功能，已拦下',
+      );
+    }
     if (entry.interfaceKind == null) {
       return MarketInstallOutcome(
         ok: false,

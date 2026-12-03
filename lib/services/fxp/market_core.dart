@@ -23,6 +23,19 @@ import '../core_library_manager.dart';
 /// 规矩的硬点）：name / coreVersion / abi / fingerprint / sha256
 /// 缺一即整条判无效（[fromJson] 返回 null），**不许拿文件名或
 /// pluginId 顶替核心名称**。
+///
+/// 归属（统一 cores 格式，2026-12-04 定版）：条目可带 `shell`
+/// 归属字段。两家自家芯的 FRB 指纹恰好同为 107169241、桥面同构，
+/// 只靠指纹注册表分不出归属——凡人芯会被误归「自研（主）」、装上
+/// 还会静默丢对方线独有的芯内路由。所以归属判定以 `shell` 字段
+/// 为准：非空且不等于本壳标识的条目照常显示（名称牌照常），但
+/// 归属标「外来芯」，且点装在下载前被归属门拒（见
+/// [PluginMarketStore.installCore] 的三道门）。`shell` 缺省（旧
+/// 条目）= 不挑归属，归属判定维持原指纹口径。
+///
+/// 协议种（同一定版）：`protocol` 缺省/`frb` 为 FRB 芯；`ffi`
+/// 是火蚁形态的 FFI 芯——FRB 壳整条跳过（[fromJson] 返回 null），
+/// 不许误读（ffi 条目的 frbHash/fingerprint 本就可缺省）。
 class MarketCoreEntry {
   const MarketCoreEntry({
     required this.pluginId,
@@ -33,6 +46,8 @@ class MarketCoreEntry {
     required this.url,
     required this.sha256,
     this.shellCompat = '',
+    this.shell = '',
+    this.protocol = 'frb',
     this.size = 0,
     this.updatedAt = '',
   });
@@ -59,6 +74,16 @@ class MarketCoreEntry {
   /// 分隔（如 `>=2026.12.19,<2027.1.0`）；空 = 不限。
   final String shellCompat;
 
+  /// 归属壳标识（统一格式 `shell` 字段）：`hongmeng-yingshi` 是
+  /// 本壳自家芯；`fanren` 等其它非空值是外来芯；空 = 条目未声明
+  /// 归属（旧形态，不挑归属）。
+  final String shell;
+
+  /// 协议种（统一格式 `protocol` 字段，缺省 `frb`）。非 frb 的
+  /// 条目在 [fromJson] 就整条跳过、进不了本模型；此字段留给
+  /// 直接构造条目的调用方在点装门再验一道。
+  final String protocol;
+
   /// 核心文件下载地址（相对仓库根，与插件条目同口径）。
   final String url;
 
@@ -70,12 +95,30 @@ class MarketCoreEntry {
 
   /// 指纹归属：注册表查到的接口面（自研（主）/上游（兼容））；
   /// 不在注册表内返回 null——这类条目点装时在下载前就被拦下。
+  /// 注意这只是「接口面」归属：两家自家芯指纹同值时，光靠它
+  /// 分不出壳归属，壳归属看 [isForeignShell]。
   CoreInterfaceKind? get interfaceKind => knownCoreInterfaces[fingerprint];
 
-  /// 卡面归属文案。
-  String get attributionLabel => interfaceKind?.label ?? '接口未登记';
+  /// 是否外来芯：条目声明了归属且不是本壳。外来芯照常上架
+  /// 显示，但不许被归作「自研（主）」，点装走归属门拒装。
+  bool get isForeignShell =>
+      shell.isNotEmpty && shell != kOwnCoreShellId;
+
+  /// 归属的给人看的名字（卡面与报错共用）。
+  String get shellDisplayName => coreShellDisplayName(shell);
+
+  /// 卡面归属文案：外来芯优先标外来（盖过指纹归属——指纹同值
+  /// 时指纹归属会把凡人芯误标成自研）；其余维持指纹口径。
+  String get attributionLabel {
+    if (isForeignShell) return '外来芯（$shellDisplayName）';
+    return interfaceKind?.label ?? '接口未登记';
+  }
 
   static MarketCoreEntry? fromJson(Map<String, dynamic> raw) {
+    // 协议种先判：ffi 等非 FRB 条目整条跳过（这类条目连指纹
+    // 字段都可缺省，必须在指纹校验之前拦）。
+    final protocol = '${raw['protocol'] ?? ''}'.trim().toLowerCase();
+    if (protocol.isNotEmpty && protocol != 'frb') return null;
     final id = '${raw['pluginId'] ?? raw['id'] ?? ''}'.trim();
     final url = '${raw['url'] ?? ''}'.trim();
     final name = '${raw['name'] ?? ''}'.trim();
@@ -99,11 +142,24 @@ class MarketCoreEntry {
       url: url,
       sha256: sha256,
       shellCompat: '${raw['shellCompat'] ?? ''}'.trim(),
+      shell: '${raw['shell'] ?? ''}'.trim(),
       size: raw['size'] is num ? (raw['size'] as num).toInt() : 0,
       updatedAt: '${raw['updatedAt'] ?? ''}'.trim(),
     );
   }
 }
+
+/// 本壳的归属标识（统一 cores 格式 `shell` 字段的本壳值，与
+/// 本 App 的核心条目 pluginId 前缀同源：com.hongmeng.yingshi）。
+const String kOwnCoreShellId = 'hongmeng-yingshi';
+
+/// 归属壳标识 → 给人看的归属名（卡面归属标注与点装报错共用）。
+/// 认不出的标识原样返回——报错里至少要能看出对方登记的是谁。
+String coreShellDisplayName(String shell) => switch (shell.trim()) {
+  'fanren' => '凡人',
+  'hongmeng-yingshi' => '鸿蒙影视',
+  _ => shell.trim(),
+};
 
 /// 本机 ABI 的仓库登记名（与条目 [MarketCoreEntry.abi] 同口径）。
 /// 认不出的平台返回空串——点装预检必然对不上任何条目，按架构
