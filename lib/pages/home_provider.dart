@@ -351,10 +351,23 @@ MediaItem coreAdultRecommendItem(
     coreReadingRecommendItem(item, siteId, type);
 
 class HomeNotifier extends Notifier<HomeState> {
-  static const tabs = ['全部', '小说', '短剧', '影视', '漫剧', '漫画', '听书', '视频'];
+  static const tabs = [
+    '全部',
+    '小说',
+    '短剧',
+    '影视',
+    '漫剧',
+    '漫画',
+    '听书',
+    '短篇',
+    '视频',
+  ];
   static const tabKinds = {
     '小说': 'book',
     '短剧': 'video',
+    // 首页「短篇」是 UGC 短故事专属档（走 ugcStoriesProvider 的信息流，
+    // 不拉书城流）：种类只作身份标记，与 homeCategories 的「短篇」同格。
+    '短篇': 'ugc_story',
     // 首页「影视」是站驱动的 tab（走影视区站表 + DramaSiteGrid，不拉书城流）：
     // 种类 video 只决定卡片过滤口径，tabType 不给——没有对应的书城流。
     '影视': 'video',
@@ -388,7 +401,7 @@ class HomeNotifier extends Notifier<HomeState> {
     24: 'manju', // dynamic_comic
     25: 'book', // novel
     31: 'book', // latest_published_book
-    103: 'book', // ugc_story（短篇）
+    103: 'ugc_story', // ugc_story（短篇）：专属信息流，不按普通 book 卡渲染
   };
 
   /// 一个顶栏分类的身份：显示名、卡片种类、要请求的 `tab_type`。
@@ -414,6 +427,18 @@ class HomeNotifier extends Notifier<HomeState> {
   /// 频道（推荐），不许被网盘特判抢走，故缺省关、只首页开。
   bool isPanTab(int tabIndex) =>
       panTabEnabled && usesLocalTabs && tabIndex == panTabIndex;
+
+  /// 这一格是不是短篇（UGC 短故事）档：只认本地表口径（下标与
+  /// homeCategories 的「短篇」同格）。这一格的内容由短故事专属信息流
+  /// （`ugcStoriesProvider`）供给，书城加载器对它回空页——既不拉
+  /// `tab_type` 书城流（短篇没有对应的书城流），也不许落到搜索兜底
+  /// 去搜「短篇」二字。短剧页的 dramaProvider 共用本地表，它不画
+  /// 首页分类内容，这一格对它无消费方、不会被选中。
+  bool isUgcStoryTab(int tabIndex) =>
+      usesLocalTabs &&
+      tabIndex >= 0 &&
+      tabIndex < tabs.length &&
+      tabs[tabIndex] == '短篇';
 
   ({String name, String kind, int? tabType}) identityOf(int tabIndex) {
     if (isPanTab(tabIndex)) {
@@ -979,6 +1004,17 @@ class HomeNotifier extends Notifier<HomeState> {
         hasMore: false,
       );
     }
+    // 短篇档兜底：内容走专属 UGC 信息流，书城侧回空页，不搜「短篇」。
+    if (isUgcStoryTab(tabIndex)) {
+      return const _FetchedFeed(
+        items: [],
+        nextOffset: null,
+        sessionId: null,
+        searchPage: 0,
+        recommendExhausted: true,
+        hasMore: false,
+      );
+    }
     final identity = identityOf(tabIndex);
     final name = identity.name;
     if (name == '全部') return _loadAllInitial();
@@ -1330,6 +1366,18 @@ class HomeNotifier extends Notifier<HomeState> {
   }
 
   Future<_FetchedFeed> _loadNext(int tabIndex, _TabFeed feed) async {
+    // 短篇档没有书城下一页：专属流自己分页，这里直接收尾，
+    // 别落到下面的搜索兜底去搜「短篇」。
+    if (isUgcStoryTab(tabIndex)) {
+      return const _FetchedFeed(
+        items: [],
+        nextOffset: null,
+        sessionId: null,
+        searchPage: 0,
+        recommendExhausted: true,
+        hasMore: false,
+      );
+    }
     final identity = identityOf(tabIndex);
     final name = identity.name;
     if (name == '全部') return _loadAllNext(feed);

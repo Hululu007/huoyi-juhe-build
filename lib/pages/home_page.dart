@@ -47,6 +47,7 @@ import '../widgets/home/home_reading_row.dart';
 import '../widgets/home/home_shelf.dart';
 import '../widgets/home/home_skeleton.dart';
 import '../widgets/home/home_tab_bar.dart';
+import '../widgets/home/ugc_story_feed.dart';
 import '../widgets/tab_swipe_area.dart';
 import 'adult_novels_page.dart';
 import 'cached_book_reader.dart';
@@ -108,6 +109,11 @@ class HomePage extends ConsumerStatefulWidget {
 class _HomePageState extends ConsumerState<HomePage> {
   late final ScrollController _scroll =
       widget.scrollController ?? ScrollController();
+
+  /// 短篇档专属信息流自己的滚动控制器：[UgcStoryFeed] 是自带滚动的
+  /// 主体（同网盘主体的挂法），不能与页面共用 [_scroll]（一个控制器
+  /// 挂两个滚动视图会串位置）。
+  final ScrollController _ugcScroll = ScrollController();
 
   /// 分类条吸顶的位置靠它量：品牌行的高度就是内容区的第一行。
   final GlobalKey _heroKey = GlobalKey();
@@ -869,6 +875,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
     // 外部传入的控制器归壳层所有，这里不能释放。
     if (widget.scrollController == null) _scroll.dispose();
+    _ugcScroll.dispose();
     super.dispose();
   }
 
@@ -1578,6 +1585,19 @@ class _HomePageState extends ConsumerState<HomePage> {
         SliverFillRemaining(
           hasScrollBody: true,
           child: CloudMultimediaBody(),
+        ),
+      ];
+    }
+    // 短篇档：不画书城流，内容区渲染短故事专属信息流（自带滚动与
+    // 下拉刷新，与网盘主体同为 SliverFillRemaining 挂法）。书城侧
+    // 加载已在 HomeNotifier 对这一格回空页（isUgcStoryTab），这里只管画。
+    if (state.tabIndex >= 0 &&
+        state.tabIndex < homeCategories.length &&
+        homeCategories[state.tabIndex].label == '短篇') {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: true,
+          child: UgcStoryFeed(scrollController: _ugcScroll, active: true),
         ),
       ];
     }
