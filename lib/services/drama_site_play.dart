@@ -640,10 +640,12 @@ Future<void> openDramaSitePlayback(
       // 站方请求头（防盗链 Referer/UA）经 headers 字段承接，不再
       // 像简易面那样把头丢光。shelfItem 与原 addToShelf(kind:
       // 'manga') 构造的条目逐字段一致。
-      // 待裁一项：ComicReaderPage 没有 onSwitchSource 注入点（简易
-      // 面有），页内换源钮无处可挂——补它必须改界面文件，本批按
-      // 界面零改动纪律不先改，单列待裁（报告第二卷 §四）；换源仍
-      // 可从详情页/选集层走。
+      // 补项（主聊 2026-12-03 13:50 裁决「补」）：ComicReaderPage 已加
+      // onSwitchSource 注入点（与小说分支 ReaderPage 同款），页内换源
+      // 钮挂回——点开同一套引擎换源面（漫画取 {comic, mixed}，与详
+      // 情页 manga 口径一致），选站后 openDramaSitePlayback 另开一
+      // 页（与小说分支同行为）；区级当前源（comic_zone_site_id）
+      // 仍由首页头像站点网格管，不另立键。
       final comicBookId = 'engine:$siteId:$seriesId';
       await Navigator.push(
         context,
@@ -654,6 +656,13 @@ Future<void> openDramaSitePlayback(
             cover: cover,
             chapters: chapters,
             startIndex: safeIndex,
+            onSwitchSource: (index) => showEngineSourceSwitch(
+              context,
+              title: title,
+              currentIndex: index,
+              currentSiteId: siteId,
+              types: {ContentType.comic, ContentType.mixed},
+            ),
             chapterLoader: (chapter) async {
               final resolved = await resolveAdapted(chapter);
               return [
