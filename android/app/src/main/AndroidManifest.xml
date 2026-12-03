@@ -57,10 +57,10 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
+            <!-- 桌面入口不在主 Activity 上：走 activity-alias 组
+                 （见下方 IconDefaultAlias / IconHuoyiAlias），变身包
+                 切图标＝切启用的别名，恰好一个启用。主 Activity
+                 本体不再带 LAUNCHER 过滤器。 -->
             <!-- 外部打开导入（导入核查第二卷）：在电报/文件管理器里
                  点开本站源文件（.py/.js/.json/.xbpq/.html/.idjplugin/
                  .sql/.db/.gz）时，本 App 出现在「打开方式」里。intent
@@ -97,6 +97,34 @@
             android:taskAffinity="${applicationId}.core_restart"
             android:excludeFromRecents="true"
             android:theme="@style/LaunchTheme"/>
+        <!-- 变身包桌面图标别名组：与 lib/services/transform/
+             transform_icon_switcher.dart 的 knownIconAliases 一一
+             对应，改一处必须改另一处。恰好一个 enabled=true。 -->
+        <activity-alias
+            android:name=".IconDefaultAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="鸿蒙影视"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconHuoyiAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_huoyi"
+            android:label="火蚁"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <!-- 软件内更新（B8）：把应用支持目录里的新版安装包以 content URI
              交给系统安装器，authority 与 AppUpdatePlugin 里拼的一致。 -->
         <provider

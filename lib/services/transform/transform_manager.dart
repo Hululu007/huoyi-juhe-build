@@ -1,0 +1,224 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'core_gateway.dart';
+import 'transform_icon_switcher.dart';
+import 'transform_market_binding.dart';
+import 'transform_pack.dart';
+import 'transform_settings_store.dart';
+
+/// 变身账本（包级状态，与核心账本分工：核心选芯账归导入核心批 B，
+/// 本账只记「哪个变身包生效、它的内核暂存到哪、四段切到哪」）。
+class TransformState {
+  const TransformState({
+    this.activePackId = builtinPackId,
+    this.stagedKernel,
+    this.iconAlias = 'IconDefaultAlias',
+    this.appliedAtIso = '',
+  });
+
+  final String activePackId;
+
+  /// 已暂存待核心账本生效的内核；null＝用内置芯。
+  final StagedKernel? stagedKernel;
+
+  final String iconAlias;
+  final String appliedAtIso;
+
+  bool get isTransformed => activePackId != builtinPackId;
+
+  Map<String, dynamic> toJson() => {
+    'activePackId': activePackId,
+    if (stagedKernel != null) 'stagedKernel': stagedKernel!.toJson(),
+    'iconAlias': iconAlias,
+    'appliedAtIso': appliedAtIso,
+  };
+
+  factory TransformState.fromJson(Map<String, dynamic> json) =>
+      TransformState(
+        activePackId: json['activePackId'] as String? ?? builtinPackId,
+        stagedKernel: json['stagedKernel'] is Map
+            ? StagedKernel.fromJson(
+                (json['stagedKernel'] as Map).cast<String, dynamic>(),
+              )
+            : null,
+        iconAlias: json['iconAlias'] as String? ?? 'IconDefaultAlias',
+        appliedAtIso: json['appliedAtIso'] as String? ?? '',
+      );
+}
+
+/// 变身结果：哪些段已切、内核是否待重启生效。
+class TransformApplyResult {
+  const TransformApplyResult({
+    required this.pack,
+    required this.kernelPendingRestart,
+    this.stagedKernel,
+  });
+
+  final TransformPackManifest pack;
+
+  /// 内核段已暂存、要下个进程由核心账本选芯后才真正顶班
+  /// （与导入核心同口径：不许运行时热换）。
+  final bool kernelPendingRestart;
+
+  final StagedKernel? stagedKernel;
+}
+
+/// 变身编排：应用一个变身包＝六段同切，任一段失败整单回滚到
+/// 变身前状态，不许变一半。恢复内置走同一条路反向执行。
+///
+/// 顺序（先验芯、后切面、账本最后落字）：
+/// 1. 清单格式校验；2. 内核对拍＋暂存（网关）；3. 设置切账；
+/// 4. 市场绑定；5. 图标切换；6. 写变身账本。
+/// 第 3–5 步任一失败：设置/市场/图标切回变身前、清内核暂存、
+/// 账本不动，抛中文原因。
+class TransformManager {
+  TransformManager({
+    required this._coreGateway,
+    required this._settingsStore,
+    required this._marketBinding,
+    required this._iconSwitcher,
+    Future<Directory> Function()? supportDirectory,
+    List<TransformPackManifest>? knownPacks,
+  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
+       knownPacks = knownPacks ?? [builtinPackManifest];
+
+  final TransformCoreGateway _coreGateway;
+  final TransformSettingsStore _settingsStore;
+  final TransformMarketBinding _marketBinding;
+  final TransformIconSwitcher _iconSwitcher;
+  final Future<Directory> Function() _supportDirectory;
+
+  /// 已知包登记（内置＋火蚁＋后续市场来的包都进这张表）。
+  final List<TransformPackManifest> knownPacks;
+
+  final ValueNotifier<TransformState> state = ValueNotifier(
+    const TransformState(),
+  );
+
+  TransformState get currentState => state.value;
+
+  TransformPackManifest packById(String id) => knownPacks.firstWhere(
+    (pack) => pack.id == id,
+    orElse: () => throw StateError('未登记的变身包：$id'),
+  );
+
+  Future<File> _stateFile() async {
+    final support = await _supportDirectory();
+    final dir = Directory('${support.path}/transform');
+    await dir.create(recursive: true);
+    return File('${dir.path}/transform_state.json');
+  }
+
+  /// 启动时读账：把四段恢复到账面状态（设置账、市场绑定、图标
+  /// 记账值）。内核段的进程级选芯归核心账本，本方法不碰。
+  Future<void> restoreFromJournal() async {
+    final file = await _stateFile();
+    TransformState restored = const TransformState();
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        restored = TransformState.fromJson(decoded);
+      }
+    } on FileSystemException {
+      // 无账＝内置原样。
+    } on FormatException {
+      // 坏账按内置处理，不许拿坏账卡死启动。
+    }
+    state.value = restored;
+    final pack = restored.isTransformed
+        ? packById(restored.activePackId)
+        : builtinPackManifest;
+    await _settingsStore.switchTo(pack.settings);
+    _marketBinding.bind(pack);
+  }
+
+  Future<void> _writeJournal(TransformState next) async {
+    final file = await _stateFile();
+    final temporary = File('${file.path}.tmp');
+    if (await temporary.exists()) await temporary.delete();
+    await temporary.writeAsString(jsonEncode(next.toJson()), flush: true);
+    await temporary.rename(file.path);
+    state.value = next;
+  }
+
+  /// 应用变身包。[kernelFile] 是包的芯文件（市场下载或本地导入来的
+  /// 已落盘文件）；内置包恢复走 [restoreBuiltin]，不走这里。
+  Future<TransformApplyResult> applyPack(
+    TransformPackManifest pack, {
+    File? kernelFile,
+  }) async {
+    final problems = pack.validate();
+    if (problems.isNotEmpty) {
+      throw FormatException('变身包清单不合格：${problems.join('；')}');
+    }
+    if (pack.isBuiltin) {
+      await restoreBuiltin();
+      return TransformApplyResult(
+        pack: builtinPackManifest,
+        kernelPendingRestart: false,
+      );
+    }
+
+    final before = state.value;
+    final beforePack = before.isTransformed
+        ? packById(before.activePackId)
+        : builtinPackManifest;
+    StagedKernel? staged;
+    var settingsSwitched = false;
+    var marketSwitched = false;
+    var iconAttempted = false;
+    try {
+      if (kernelFile != null) {
+        staged = await _coreGateway.stageKernel(kernelFile, pack.kernel);
+      }
+      await _settingsStore.switchTo(pack.settings);
+      settingsSwitched = true;
+      _marketBinding.bind(pack);
+      marketSwitched = true;
+      iconAttempted = true;
+      await _iconSwitcher.switchTo(pack.icon.aliasSuffix);
+      await _writeJournal(
+        TransformState(
+          activePackId: pack.id,
+          stagedKernel: staged ?? before.stagedKernel,
+          iconAlias: pack.icon.aliasSuffix,
+          appliedAtIso: DateTime.now().toIso8601String(),
+        ),
+      );
+      return TransformApplyResult(
+        pack: pack,
+        kernelPendingRestart: staged != null,
+        stagedKernel: staged,
+      );
+    } catch (_) {
+      // 整单回滚：面切回去、暂存清掉、账本保持变身前。
+      if (marketSwitched) _marketBinding.bind(beforePack);
+      if (settingsSwitched) {
+        await _settingsStore.switchTo(beforePack.settings);
+      }
+      if (staged != null) await _coreGateway.clearStagedKernel();
+      if (!iconAttempted) rethrow;
+      try {
+        await _iconSwitcher.switchTo(before.iconAlias);
+      } catch (_) {
+        // 图标回滚失败不掩盖原始失败原因；账面仍记变身前别名，
+        // 下次启动 restoreFromJournal 会再对齐。
+      }
+      rethrow;
+    }
+  }
+
+  /// 恢复内置：四段各自还原（设置切回内置账、市场绑回内置段、
+  /// 图标回默认别名、内核清暂存——选芯回滚归核心账本）。
+  Future<void> restoreBuiltin() async {
+    await _coreGateway.clearStagedKernel();
+    await _settingsStore.switchTo(builtinPackManifest.settings);
+    _marketBinding.restoreBuiltin();
+    await _iconSwitcher.switchTo(builtinPackManifest.icon.aliasSuffix);
+    await _writeJournal(const TransformState());
+  }
+}
