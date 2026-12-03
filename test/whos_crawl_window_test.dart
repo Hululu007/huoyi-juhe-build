@@ -1,0 +1,205 @@
+// whos 一键爬取 XP 窗口单测：只有一个窗口、上下两区（上
+// 设置、下日志框）；模式切换带出对应设置项；最小化缩成悬浮
+// 小条、点开还原；爬取进行中设置区置灰锁住、停下后解锁；
+// 任务本体在服务里，与窗口显隐脱钩（关窗后服务仍在跑）。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as path;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fqapp/actress/actress_db_export.dart';
+import 'package:fqapp/actress/whos_crawl_service.dart';
+import 'package:fqapp/actress/whos_crawl_settings.dart';
+import 'package:fqapp/actress/whos_fetch.dart';
+import 'package:fqapp/actress/whos_library_builder.dart';
+import 'package:fqapp/widgets/xp/xp_whos_crawl_window.dart';
+
+/// 取页永远挂起的假取页器（验「进行中锁设置区」）：测试收尾
+/// 时放行成失败，让服务自己收工。
+class HangingFetcher implements WhosSourceFetcher {
+  final List<Completer<String?>> pending = [];
+
+  @override
+  Future<String?> fetch(String targetUrl, {required int minLength}) {
+    final c = Completer<String?>();
+    pending.add(c);
+    return c.future;
+  }
+
+  void releaseAll() {
+    for (final c in pending) {
+      if (!c.isCompleted) c.complete(null);
+    }
+    pending.clear();
+  }
+}
+
+class _NeverExecutor implements WhosDbExecutor {
+  @override
+  Future<void> execute(String sql) async {}
+  @override
+  Future<void> executeBatch(List<String> statements) async {}
+  @override
+  Future<List<Map<String, Object?>>> query(
+    String sql, [
+    List<Object?>? arguments,
+  ]) async => const [];
+  @override
+  Future<void> close() async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory root;
+  late Directory supportDir;
+  late Directory saveDir;
+  late HangingFetcher fetcher;
+  late WhosCrawlService service;
+  final controller = WhosCrawlWindowController.instance;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('whos_window_test');
+    supportDir = Directory(path.join(root.path, 'support'));
+    saveDir = Directory(path.join(root.path, 'save'));
+    SharedPreferences.setMockInitialValues({
+      WhosSavePath.prefsKey: saveDir.path,
+    });
+    fetcher = HangingFetcher();
+    service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (_) async => _NeverExecutor(),
+      exportStoreFactory: (_) async => throw UnimplementedError(),
+      supportDirProvider: () async => supportDir,
+    );
+    controller.hide();
+  });
+
+  tearDown(() async {
+    controller.hide();
+    fetcher.releaseAll();
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+
+
+  /// fake-async 区里冲刷真实 IO 链（工作区打开/设置读取是多步
+  /// 真实文件 IO，一轮 pump 不够）：runAsync+pump 交替直到
+  /// 条件成立或超时。
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    bool Function() condition, {
+    int rounds = 60,
+  }) async {
+    for (var i = 0; i < rounds; i++) {
+      if (condition()) return;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump();
+    }
+    if (!condition()) {
+      throw TestFailure('pumpUntil 超时：条件一直不成立');
+    }
+  }
+
+  Future<void> pumpWindow(WidgetTester tester) async {
+    // 测试面按手机竖屏给（默认 800x600 装不下整窗，按钮会落屏外）。
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(children: [WhosCrawlWindowHost(service: service)]),
+        ),
+      ),
+    );
+    controller.show();
+    await tester.pump();
+    // 等窗口把上次设置读进来（模式钮出现 = 加载完成）。
+    await pumpUntil(tester, () => find.text('整站全量').evaluate().isNotEmpty);
+  }
+
+  testWidgets('单窗口上下两区：设置在上、日志框在下，模式切换带出对应项', (
+    tester,
+  ) async {
+    await pumpWindow(tester);
+
+    expect(find.text('一键爬取 whos 女优库'), findsOneWidget);
+    expect(find.text('整站全量'), findsOneWidget);
+    expect(find.text('按分类'), findsOneWidget);
+    expect(find.text('按女优'), findsOneWidget);
+    expect(find.text('保存路径'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whos-log-list')), findsNothing);
+    expect(find.textContaining('日志会打在这里'), findsOneWidget);
+
+    // 按分类：勾选项出现。
+    await tester.tap(find.byKey(const ValueKey('whos-mode-category')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('whos-cat-videos')), findsOneWidget);
+    expect(find.text('个人精选'), findsOneWidget);
+    expect(find.text('帧榜'), findsOneWidget);
+
+    // 按女优：名字输入出现。
+    await tester.tap(find.byKey(const ValueKey('whos-mode-actress')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('whos-actress-name')), findsOneWidget);
+  });
+
+  testWidgets('最小化缩成小条、点开还原回窗口', (tester) async {
+    await pumpWindow(tester);
+    await tester.tap(find.byKey(const ValueKey('whos-minimize')));
+    await tester.pump();
+    expect(find.text('一键爬取 whos 女优库'), findsNothing);
+    expect(find.byKey(const ValueKey('whos-mini-bar')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('whos-mini-bar')));
+    await tester.pump();
+    expect(find.text('一键爬取 whos 女优库'), findsOneWidget);
+  });
+
+  testWidgets('爬取进行中设置区锁住；关窗任务照跑；取消后解锁', (tester) async {
+    await pumpWindow(tester);
+
+    // 开爬（取页挂起 = 正在爬）。
+    await tester.ensureVisible(find.byKey(const ValueKey('whos-start')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-start')));
+    await pumpUntil(tester, () => service.state.value.running);
+    expect(service.state.value.running, isTrue);
+
+    // 设置区被 AbsorbPointer 锁住。
+    await tester.pump();
+    final settingsAbsorb = tester
+        .widgetList<AbsorbPointer>(find.byType(AbsorbPointer))
+        .where((w) => w.absorbing);
+    expect(settingsAbsorb, isNotEmpty);
+
+    // 关窗：窗口没了，服务还在跑（任务与窗口脱钩）。
+    controller.hide();
+    await tester.pump();
+    expect(find.text('一键爬取 whos 女优库'), findsNothing);
+    expect(service.state.value.running, isTrue);
+
+    // 重新打开 → 取消 → 放行挂起的取页 → 服务收工、解锁。
+    controller.show();
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    fetcher.releaseAll();
+    await pumpUntil(tester, () => !service.state.value.running);
+    expect(service.state.value.running, isFalse);
+    expect(service.state.value.runState, WhosCrawlRunState.cancelled);
+    await tester.pump();
+    final stillLocked = tester
+        .widgetList<AbsorbPointer>(find.byType(AbsorbPointer))
+        .where((w) => w.absorbing);
+    expect(stillLocked, isEmpty);
+    expect(find.byKey(const ValueKey('whos-start')), findsOneWidget);
+  });
+}
