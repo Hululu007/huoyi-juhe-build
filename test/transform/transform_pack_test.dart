@@ -29,7 +29,9 @@ void main() {
       expect(round.id, huoyiPackManifest.id);
       expect(round.name, huoyiPackManifest.name);
       expect(round.kernel.protocol, TransformKernelProtocol.moyiFfi);
-      expect(round.kernel.handshakeAction, 'app_build');
+      // S2 实证改正：芯侧握手动作真名是 coreInfo（Go dispatch 与
+      // 火蚁宿主 coreInfo() 双证），并无 app_build 这个动作。
+      expect(round.kernel.handshakeAction, 'coreInfo');
       expect(round.subEcosystems, huoyiPackManifest.subEcosystems);
       expect(round.validate(), isEmpty);
     });

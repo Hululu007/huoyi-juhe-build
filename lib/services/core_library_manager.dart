@@ -13,6 +13,7 @@ import '../src/rust/core_interface.dart';
 import '../src/rust/frb_generated.dart';
 import '../src/rust/frb_generated_upstream.dart';
 import 'core_library_binary.dart';
+import 'moyi_transport.dart';
 
 /// The fingerprint registry: every FRB content hash this shell knows how
 /// to drive, mapped to the interface surface that speaks it. Both values
@@ -22,6 +23,13 @@ import 'core_library_binary.dart';
 ///
 /// The self-developed core is the main line; the upstream core is a
 /// compatibility option (user ruling, 2026-12-03).
+///
+/// This map is the registry's FRB species only. The second species —
+/// the Moyi FFI core (Huoyi Go core, [CoreInterfaceKind.moyi]) — has
+/// no FRB hash to key on, so it is registered by symbol gate plus
+/// dynamic handshake in [CoreLibraryManager.checkMoyiCoreContract]
+/// instead. One registry, two species; the fingerprint gate above is
+/// unchanged.
 Map<int, CoreInterfaceKind> get knownCoreInterfaces => {
   // This generated getter is the shell's own FRB contract authority.
   // ignore: invalid_use_of_internal_member, invalid_use_of_protected_member
@@ -45,9 +53,15 @@ enum CoreLibraryImportFailure {
 }
 
 class CoreLibraryImportException implements Exception {
-  const CoreLibraryImportException(this.failure);
+  const CoreLibraryImportException(this.failure, {this.detail});
 
   final CoreLibraryImportFailure failure;
+
+  /// Optional specific Chinese reason behind a taxonomy failure (e.g.
+  /// the exact missing symbols of a Moyi core, or the core's own
+  /// handshake error). [message] stays the taxonomy wording; callers
+  /// with a richer surface (the transform gateway) may prefer [detail].
+  final String? detail;
 
   String get message => switch (failure) {
     CoreLibraryImportFailure.unsupportedPlatform => '当前平台不支持导入核心库',
@@ -183,7 +197,16 @@ class CoreLibraryManager {
   /// import must not make desktop media load a different library while FRB is
   /// still using the bundled core.
   String resolveDesktopLibraryPath(String bundledPath) =>
-      _activeImportedPath ?? bundledPath;
+      currentState.importedInterface == CoreInterfaceKind.moyi
+      ? bundledPath
+      : _activeImportedPath ?? bundledPath;
+
+  /// The managed file for a journaled import name, for callers that
+  /// staged an import through this manager and need its on-disk path
+  /// (the transform gateway reports it as the staged kernel path).
+  /// A selected Moyi core is not an FRB library, so the desktop path
+  /// resolution above never hands its path to FRB or desktop media.
+  Future<File> managedCoreFile(String fileName) => _managedFile(fileName);
 
   static bool get supportedPlatform {
     try {
@@ -256,6 +279,21 @@ class CoreLibraryManager {
   Future<CoreLibraryImportResult> importCoreFile(
     XFile candidate, {
     String? displayName,
+  }) => _importCoreFile(
+    candidate,
+    displayName: displayName,
+    verifyContract: _verifyFrbContract,
+  );
+
+  /// The one import chain every species goes through: copy → static
+  /// binary check → read-only → contract check → journal. Only the
+  /// contract check differs per species ([_verifyFrbContract] for FRB
+  /// cores, [_verifyMoyiContract] for Moyi FFI cores); there is no
+  /// second copy, journal or rollback implementation for any species.
+  Future<CoreLibraryImportResult> _importCoreFile(
+    XFile candidate, {
+    String? displayName,
+    required CoreInterfaceKind Function(String path) verifyContract,
   }) async {
     final target = _currentTarget();
     final backend = await _backendDir();
@@ -282,7 +320,7 @@ class CoreLibraryManager {
           CoreLibraryImportFailure.permission,
         );
       }
-      final interfaceKind = _verifyFrbContract(temporary.path);
+      final interfaceKind = verifyContract(temporary.path);
 
       final finalName = 'core-import-$suffix.$extension';
       final finalFile = File('${backend.path}/$finalName');
@@ -360,6 +398,106 @@ class CoreLibraryManager {
     File stagedFile, {
     String? displayName,
   }) => importCoreFile(XFile(stagedFile.path), displayName: displayName);
+
+  /// Pre-flight contract check for the registry's second species, the
+  /// Moyi FFI core (Huoyi Go core). It has no FRB fingerprint, so the
+  /// gate is: the library loads, every [requiredSymbols] entry is
+  /// exported, and the core answers the dynamic handshake — the
+  /// [handshakeAction] build probe (`coreInfo`, the app_build dynamic
+  /// check) must return a well-formed reply with a build number.
+  /// Failures throw [CoreLibraryImportException] with the same
+  /// taxonomy as an FRB import; [CoreLibraryImportException.detail]
+  /// carries the specific Chinese reason (missing symbols by name, or
+  /// the core's own handshake error).
+  CoreInterfaceKind checkMoyiCoreContract(
+    String path, {
+    required List<String> requiredSymbols,
+    String? handshakeAction,
+  }) => _verifyMoyiContract(
+    path,
+    requiredSymbols: requiredSymbols,
+    handshakeAction: handshakeAction,
+  );
+
+  /// Imports a Moyi FFI core through the exact same copy → static
+  /// check → read-only → contract check → journal chain as an FRB
+  /// import (see [_importCoreFile]); only the contract check is the
+  /// Moyi species gate. The journal records `interface: moyi`, so the
+  /// startup path routes the core to its own transport instead of the
+  /// FRB bindings. Used by the transform-pack gateway for the Huoyi
+  /// pack's kernel segment; there is no second journal for it.
+  Future<CoreLibraryImportResult> importDownloadedMoyiCore(
+    File stagedFile, {
+    String? displayName,
+    required List<String> requiredSymbols,
+    String? handshakeAction,
+  }) => _importCoreFile(
+    XFile(stagedFile.path),
+    displayName: displayName,
+    verifyContract: (path) => _verifyMoyiContract(
+      path,
+      requiredSymbols: requiredSymbols,
+      handshakeAction: handshakeAction,
+    ),
+  );
+
+  CoreInterfaceKind _verifyMoyiContract(
+    String path, {
+    required List<String> requiredSymbols,
+    String? handshakeAction,
+  }) {
+    ffi.DynamicLibrary library;
+    try {
+      library = ffi.DynamicLibrary.open(path);
+    } catch (error) {
+      final message = error.toString().toLowerCase();
+      if (Platform.isMacOS &&
+          (message.contains('code signature') ||
+              message.contains('signature invalid') ||
+              message.contains('not valid for use') ||
+              message.contains('library validation') ||
+              message.contains('system policy'))) {
+        throw const CoreLibraryImportException(
+          CoreLibraryImportFailure.macOSPolicy,
+        );
+      }
+      throw const CoreLibraryImportException(
+        CoreLibraryImportFailure.loadRejected,
+      );
+    }
+    // The library handle is deliberately not closed: a Go c-shared
+    // runtime cannot be unloaded safely (same rule as the Moyi
+    // transport), and the symbol gate only reads the export table.
+    final missing = requiredSymbols
+        .where((symbol) => !library.providesSymbol(symbol))
+        .toList();
+    if (missing.isNotEmpty) {
+      throw CoreLibraryImportException(
+        CoreLibraryImportFailure.incompatible,
+        detail: '火蚁芯缺必需符号：${missing.join('、')}',
+      );
+    }
+    // Dynamic handshake: the declared probe action (the pack manifest's
+    // handshakeAction; `coreInfo` for the Huoyi pack) must answer with
+    // a build number. A core that exports the symbols but does not
+    // speak the protocol is rejected here, not at first business call.
+    final probe = handshakeAction ?? 'coreInfo';
+    try {
+      final data = MoyiTransport(path).requestSync(probe);
+      if (probe == 'coreInfo' && data['build'] is! num) {
+        throw const CoreLibraryImportException(
+          CoreLibraryImportFailure.incompatible,
+          detail: '火蚁芯握手回包缺少构建号',
+        );
+      }
+    } on MoyiCoreException catch (error) {
+      throw CoreLibraryImportException(
+        CoreLibraryImportFailure.incompatible,
+        detail: '火蚁芯握手失败：${error.message}',
+      );
+    }
+    return CoreInterfaceKind.moyi;
+  }
 
   Future<Directory> _backendDir() async {
     final existing = _backendDirectory;
