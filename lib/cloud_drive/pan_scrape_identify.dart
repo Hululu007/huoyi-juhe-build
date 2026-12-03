@@ -31,6 +31,18 @@ enum PanScrapeKind {
   /// 259luxu0123、h_1234abcd00012）。
   cid,
 
+  /// 素人（S6 新增，对齐火蚁 amateur）：MGStage 数字标签
+  /// （259LUXU-1234 型）与素人厂牌前缀（SIRO/LUXU 等）。
+  /// 此前数字标签走 cid 型、素人前缀走 coded 型，链不对
+  /// 口（素人站不在那两条链的前列）。
+  amateur,
+
+  /// 自拍（S6 新增，对齐火蚁 zipai）：名字带「自拍」即证
+  /// 据（有标准番号的已按番号分型，证据更强者优先），无
+  /// 番号、走中文标题检索链。此前只能落 domestic（厂牌
+  /// 词命中时）或 film 型。
+  zipai,
+
   /// 国产（麻豆系等国产前缀/标记）。
   domestic,
 }
@@ -67,6 +79,8 @@ class PanScrapeIdentity {
     PanScrapeKind.uncensored => 'uncensored',
     PanScrapeKind.fc2 => 'fc2',
     PanScrapeKind.cid => 'cid',
+    PanScrapeKind.amateur => 'amateur',
+    PanScrapeKind.zipai => 'zipai',
     PanScrapeKind.domestic => 'domestic',
   };
 
@@ -75,9 +89,17 @@ class PanScrapeIdentity {
   String get stableKey => switch (kind) {
     PanScrapeKind.coded ||
     PanScrapeKind.uncensored ||
-    PanScrapeKind.fc2 => 'code:${code ?? ''}',
+    PanScrapeKind.fc2 ||
+    PanScrapeKind.amateur => 'code:${code ?? ''}',
     PanScrapeKind.cid => 'cid:${cid ?? ''}',
     PanScrapeKind.domestic => 'code:${code ?? ''}',
+    // 自拍多无番号：有番号用番号，无番号按标题归一钥匙
+    // （与 domestic 无番号时共用 'code:' 空钥匙的老口径
+    // 不同——自拍条目互相撞钥匙会串缓存，故按名分开）。
+    PanScrapeKind.zipai =>
+      code != null && code!.isNotEmpty
+          ? 'code:${code ?? ''}'
+          : 'zipai:${parsed?.normalizedKey ?? rawName}',
     PanScrapeKind.film =>
       'film:${parsed?.normalizedKey ?? ''}|${parsed?.year ?? ''}|${parsed?.season ?? ''}',
   };
@@ -108,6 +130,27 @@ const panUncensoredPrefixes = {
   'SM3D2DBD',
   'FC2',
 };
+
+/// 素人厂牌前缀（S6，对齐火蚁 amateurPrefixes：MGStage 系
+/// 数字前缀系列的字母段＋素人厂牌横杠番号前缀；GANA 与
+/// GANZ 是同发行商的姊妹系列，同列）。命中即素人型。
+const panAmateurPrefixes = {
+  'SIRO',
+  'LUXU',
+  'ARA',
+  'MAAN',
+  'MIUM',
+  'GANA',
+  'GANZ',
+  'NAMA',
+  'MYWIFE',
+  'ORECO',
+};
+
+/// MGStage 素人数字标签：3 位数字＋字母段＋数字（259LUXU-
+/// 1234 型）。数字段是标签本体、不剥（与渠道序号前缀的
+/// 剥离口径相反，火蚁 filename_type 同口径）。
+final _numericLabelPattern = RegExp(r'(\d{3}[A-Z]{3,5})-(\d{2,5})(?!\d)');
 
 /// 国产前缀/标记（MDCx 国产三站 cnmdb/madouqu/mdtv 覆盖的
 /// 麻豆系番号形态）。
@@ -241,6 +284,24 @@ PanScrapeIdentity panIdentify(String rawName) {
   final stripped = panStripNoise(rawName);
   final upper = stripped.toUpperCase();
 
+  // 0) MGStage 素人数字标签（S6）：259LUXU-1234 型，字母
+  // 段命中素人前缀表才认。赶在番号提取器之前判——提取
+  // 器/归一可能把数字段当渠道序号剥掉，标签本体就丢了。
+  final numericLabel = _numericLabelPattern.firstMatch(upper);
+  if (numericLabel != null) {
+    final label = numericLabel.group(1)!;
+    final letters = label.substring(3);
+    if (panAmateurPrefixes.contains(letters)) {
+      final labelCode = '$label-${numericLabel.group(2)!}';
+      return PanScrapeIdentity(
+        kind: PanScrapeKind.amateur,
+        rawName: rawName,
+        code: labelCode,
+        cid: labelCode.replaceAll('-', '').toLowerCase(),
+      );
+    }
+  }
+
   // 1) 番号提取（既有提取器，内含 FC2/HEYZO/日期素人等形态）。
   // 归一收敛（2026-11-29 番号归一批口径）：提取到的番号一律
   // 过唯一的 [actressCanonicalCode] 定形为 bare 形（渠道序号
@@ -282,6 +343,14 @@ PanScrapeIdentity panIdentify(String rawName) {
         parsed: parseCloudFileName(rawName),
       );
     }
+    // 素人厂牌前缀（S6）：SIRO/LUXU/GANA 等横杠番号。
+    if (panAmateurPrefixes.contains(prefix)) {
+      return PanScrapeIdentity(
+        kind: PanScrapeKind.amateur,
+        rawName: rawName,
+        code: code,
+      );
+    }
     // 无码判别：厂牌前缀命中，或原名带无码标记（-U/UC 后缀、
     // UNCENSORED/无码 字样——提取器会把 -UC 吃掉，故查原名）。
     final uncensoredMarked =
@@ -304,9 +373,25 @@ PanScrapeIdentity panIdentify(String rawName) {
     );
   }
 
-  // 2) 连写 cid（番号提取器不认无横杠形态）。
+  // 2) 连写 cid（番号提取器不认无横杠形态）。其中数字前
+  // 缀形若字母段是素人厂牌（259luxu0123 型），按素人型
+  // 走（S6）——它与数字标签是同一物的连写形。
   final cid = panExtractCid(stripped);
   if (cid != null) {
+    final numericPrefix = RegExp(r'^(\d{3})([A-Z]{3,8})(\d{3,5})$').firstMatch(
+      cid.toUpperCase(),
+    );
+    if (numericPrefix != null &&
+        panAmateurPrefixes.contains(numericPrefix.group(2)!)) {
+      return PanScrapeIdentity(
+        kind: PanScrapeKind.amateur,
+        rawName: rawName,
+        code:
+            '${numericPrefix.group(1)}${numericPrefix.group(2)}-'
+            '${numericPrefix.group(3)}',
+        cid: cid,
+      );
+    }
     return PanScrapeIdentity(
       kind: PanScrapeKind.cid,
       rawName: rawName,
@@ -318,6 +403,16 @@ PanScrapeIdentity panIdentify(String rawName) {
   if (panHasDomesticBrand(rawName)) {
     return PanScrapeIdentity(
       kind: PanScrapeKind.domestic,
+      rawName: rawName,
+      parsed: parseCloudFileName(rawName),
+    );
+  }
+
+  // 3.5) 自拍（S6）：关键词即证据；有番号/厂牌证据的已
+  // 在上面按更强证据分型，不许在这被抢。
+  if (rawName.contains('自拍')) {
+    return PanScrapeIdentity(
+      kind: PanScrapeKind.zipai,
       rawName: rawName,
       parsed: parseCloudFileName(rawName),
     );
@@ -382,6 +477,19 @@ String dmmPosterUrl(String cid) =>
 /// 占位图过滤（MDCx 口径，调查 §3.3）：宽 < 700 的图视为
 /// 占位/低清，不认作真封面。
 const int panMinRealCoverWidth = 700;
+
+/// 已知占位图地址特征（S6，对齐火蚁 _placeholderUrl
+/// Patterns：DMM 的 nowprinting 等）：命中直接判占位、
+/// 不必发探测请求。
+final panPlaceholderCoverUrlPatterns = <RegExp>[
+  RegExp(r'nowprinting', caseSensitive: false),
+  RegExp(r'no[_-]?image', caseSensitive: false),
+  RegExp(r'placeholder', caseSensitive: false),
+  RegExp(r'dummy', caseSensitive: false),
+];
+
+bool panIsPlaceholderCoverUrl(String url) =>
+    panPlaceholderCoverUrlPatterns.any((p) => p.hasMatch(url));
 
 /// 从图片字节头读宽高（JPEG SOF / PNG IHDR / GIF 头，纯解析
 /// 不解码整图）：读不出回 null。供 DMM 直链图的占位过滤用。

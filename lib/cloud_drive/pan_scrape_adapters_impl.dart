@@ -90,7 +90,10 @@ class PanJavdbAdapter extends PanScrapeAdapter {
     final client = ctx.deps.javdbClientFactory?.call() ?? _api;
     final identity = ctx.identity;
     try {
-      if (identity.kind == PanScrapeKind.domestic) {
+      // 国产与自拍（S6）同走标题检索：两型都无标准番号
+      // 钥匙，JavDB 在这两条链里是标题检索位。
+      if (identity.kind == PanScrapeKind.domestic ||
+          identity.kind == PanScrapeKind.zipai) {
         return await _fetchByTitle(client, ctx);
       }
       final code = identity.code;
@@ -195,7 +198,8 @@ class PanDmmAdapter extends PanScrapeAdapter {
     try {
       final coverBytes = await ctx.deps.bytes(coverUrl);
       final size = panImageSizeOf(coverBytes);
-      if (size != null && size.width >= panMinRealCoverWidth) {
+      // 验宽阈值读设置（S6 落盘可调，出厂 700 与原常数同值）。
+      if (size != null && size.width >= ctx.settings.placeholderMinWidth) {
         cover = coverUrl;
       }
     } catch (_) {
@@ -464,6 +468,10 @@ class PanTmdbAdapter extends PanScrapeAdapter {
         actresses: [for (final c in meta.cast) c.name],
         rating: meta.voteAverage?.toString() ?? '',
         releaseDate: meta.year,
+        // S6 补：TMDB 时长此前漏传（TmdbMetadata.runtime
+        // 有值、适配器没带），合并模型的 durationMinutes
+        // 对 film 型恒为 0。
+        durationMinutes: meta.runtime,
         tmdbId: meta.tmdbId,
         sourceSite: 'tmdb',
       );

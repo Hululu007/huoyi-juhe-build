@@ -42,6 +42,11 @@ class PanScrapeSettings {
     required this.archiveViewEnabled,
     required this.realMoveEnabled,
     this.autoOrganize = true,
+    this.guochanChainEnabled = true,
+    this.requestTimeoutSeconds = 30,
+    this.totalBudgetSeconds = 180,
+    this.maxAdaptersPerScrape = 0,
+    this.placeholderMinWidth = 700,
   });
 
   /// 进文件夹后台增量自动刮（不挡浏览/播放）。调查 §4.6：
@@ -52,7 +57,8 @@ class PanScrapeSettings {
   final bool adultChainEnabled;
 
   /// 各分型的站点链（站点 id 有序表，逐站回退、刮成即停）。
-  /// 键：coded / uncensored / fc2 / cid / film / domestic。
+  /// 键：coded / uncensored / fc2 / cid / amateur / zipai /
+  /// film / domestic（amateur/zipai 为 S6 新增分型）。
   /// 番号主链口径＝调查 §4.3：本地女优库（零网络）→JavDB→
   /// DMM→JavBus→JavLibrary，其后接 MDCx 注册爬虫的同型站
   /// 点（2026-11-28 20:12 追加令：MDCx 爬虫成建制进表）。
@@ -143,6 +149,38 @@ class PanScrapeSettings {
   /// 互不替代。老存档缺此键按开处理。
   final bool autoOrganize;
 
+  /// 国产链独立开关（S6 对齐火蚁 guochanChainEnabled）：
+  /// 默认开。与成人链总开关是「与」门——任一关，国产型
+  /// 都不刮（本壳既有口径：成人链关＝国产也不刮，不因对
+  /// 齐火蚁改掉；火蚁侧两开关是分开门，差异登记在 S6
+  /// 报告）。老存档缺此键按开处理。
+  final bool guochanChainEnabled;
+
+  /// 单站适配器级超时（秒，S6 对齐火蚁
+  /// requestTimeoutSeconds）：一次 adapter.fetch 的整体
+  /// 上限（站内多次串行请求合计），超时按本站抛错处理、
+  /// 继续走链。0＝不限。本壳出厂 30（站内串行多请求，
+  /// 比火蚁 12 宽；火蚁账种子按火蚁出厂 12 种）。
+  final int requestTimeoutSeconds;
+
+  /// 单次刮削总预算（秒，S6 对齐火蚁 totalBudgetSeconds）：
+  /// 一条链从开始跑算起的总时长上限，超了停链（已收集
+  /// 的结果照常合并落盘）。0＝不限。本壳出厂 180（有码
+  /// 链 31 站带限速，全灭链耗时远超火蚁 45；火蚁账种子
+  /// 按火蚁出厂 45 种）。
+  final int totalBudgetSeconds;
+
+  /// 单次刮削最多打的站数（S6 对齐火蚁
+  /// maxAdaptersPerScrape）：0＝不限（本壳出厂口径——链
+  /// 序由用户在设置页自排，硬砍站数会让排在后面的站永
+  /// 远轮不到；火蚁账种子按火蚁出厂 8 种）。
+  final int maxAdaptersPerScrape;
+
+  /// 占位图最小宽度（S6 对齐火蚁 placeholderMinWidth，
+  /// 落盘可调）：合并后封面校验与 DMM 适配器验宽共用此
+  /// 值，出厂 700（与原常数 panMinRealCoverWidth 同值）。
+  final int placeholderMinWidth;
+
   List<String> chainFor(String kind) => [
     for (final site in chains[kind] ?? const <String>[])
       if (enabledSites.contains(site)) site,
@@ -159,27 +197,36 @@ class PanScrapeSettings {
     bool? adultChainEnabled,
     Map<String, List<String>>? chains,
     Set<String>? enabledSites,
+    Map<String, List<String>>? fieldPriority,
+    Duration? cacheTtl,
+    Duration? negativeCacheTtl,
+    int? concurrency,
     String? javdbCookie,
     bool? javdbImageCdnRewrite,
     Set<String>? enabledCategories,
     bool? archiveViewEnabled,
     bool? realMoveEnabled,
     bool? autoOrganize,
+    bool? guochanChainEnabled,
+    int? requestTimeoutSeconds,
+    int? totalBudgetSeconds,
+    int? maxAdaptersPerScrape,
+    int? placeholderMinWidth,
   }) {
     return PanScrapeSettings(
       autoScrape: autoScrape ?? this.autoScrape,
       adultChainEnabled: adultChainEnabled ?? this.adultChainEnabled,
       chains: chains ?? this.chains,
       enabledSites: enabledSites ?? this.enabledSites,
-      fieldPriority: fieldPriority,
+      fieldPriority: fieldPriority ?? this.fieldPriority,
       siteRate: siteRate,
       successNeedsCoverAndTitle: successNeedsCoverAndTitle,
       preferHdCover: preferHdCover,
       preferVerticalPoster: preferVerticalPoster,
-      cacheTtl: cacheTtl,
-      negativeCacheTtl: negativeCacheTtl,
+      cacheTtl: cacheTtl ?? this.cacheTtl,
+      negativeCacheTtl: negativeCacheTtl ?? this.negativeCacheTtl,
       maxCacheEntries: maxCacheEntries,
-      concurrency: concurrency,
+      concurrency: concurrency ?? this.concurrency,
       perPageCap: perPageCap,
       tmdbLanguage: tmdbLanguage,
       javdbCookie: javdbCookie ?? this.javdbCookie,
@@ -188,6 +235,12 @@ class PanScrapeSettings {
       archiveViewEnabled: archiveViewEnabled ?? this.archiveViewEnabled,
       realMoveEnabled: realMoveEnabled ?? this.realMoveEnabled,
       autoOrganize: autoOrganize ?? this.autoOrganize,
+      guochanChainEnabled: guochanChainEnabled ?? this.guochanChainEnabled,
+      requestTimeoutSeconds:
+          requestTimeoutSeconds ?? this.requestTimeoutSeconds,
+      totalBudgetSeconds: totalBudgetSeconds ?? this.totalBudgetSeconds,
+      maxAdaptersPerScrape: maxAdaptersPerScrape ?? this.maxAdaptersPerScrape,
+      placeholderMinWidth: placeholderMinWidth ?? this.placeholderMinWidth,
     );
   }
 
@@ -196,6 +249,19 @@ class PanScrapeSettings {
     'adultChainEnabled': adultChainEnabled,
     'chains': chains,
     'enabledSites': enabledSites.toList(),
+    // S6 起落盘（此前内置定值、消费点在但不可调）：字段
+    // 优先级/并发/正负缓存时长/占位最小宽/国产链开关/
+    // 超时三件。siteRate 仍内置（对表 A19 本壳更优、落
+    // 盘不在本批范围）。
+    'fieldPriority': fieldPriority,
+    'concurrency': concurrency,
+    'cacheTtlHours': cacheTtl.inHours,
+    'negativeCacheTtlMinutes': negativeCacheTtl.inMinutes,
+    'placeholderMinWidth': placeholderMinWidth,
+    'guochanChainEnabled': guochanChainEnabled,
+    'requestTimeoutSeconds': requestTimeoutSeconds,
+    'totalBudgetSeconds': totalBudgetSeconds,
+    'maxAdaptersPerScrape': maxAdaptersPerScrape,
     'javdbCookie': javdbCookie,
     'javdbImageCdnRewrite': javdbImageCdnRewrite,
     'enabledCategories': enabledCategories.toList(),
@@ -234,12 +300,68 @@ class PanScrapeSettings {
       return out;
     }
 
+    Map<String, List<String>> prioritiesOf(Object? v) {
+      if (v is! Map) return defaults.fieldPriority;
+      final out = <String, List<String>>{};
+      for (final entry in defaults.fieldPriority.entries) {
+        final raw = v[entry.key];
+        // 优先级表可引用链外站（如 gfriends 头像源），不按
+        // 链名单过滤，存什么读什么；缺字段回出厂表。
+        out[entry.key] = raw is List
+            ? [
+                for (final e in raw)
+                  if (e != null) e.toString(),
+              ]
+            : entry.value;
+      }
+      return out;
+    }
+
+    int intOr(Object? v, int fallback) =>
+        v is num ? v.toInt() : (int.tryParse('${v ?? ''}') ?? fallback);
+
     return defaults.copyWith(
       autoScrape: json['autoScrape'] as bool? ?? defaults.autoScrape,
       adultChainEnabled:
           json['adultChainEnabled'] as bool? ?? defaults.adultChainEnabled,
       chains: chainsOf(json['chains']),
-      enabledSites: setOf(json['enabledSites'], defaults.enabledSites),
+      fieldPriority: prioritiesOf(json['fieldPriority']),
+      concurrency: intOr(json['concurrency'], defaults.concurrency),
+      cacheTtl: json['cacheTtlHours'] == null
+          ? defaults.cacheTtl
+          : Duration(hours: intOr(json['cacheTtlHours'], 0)),
+      negativeCacheTtl: json['negativeCacheTtlMinutes'] == null
+          ? defaults.negativeCacheTtl
+          : Duration(minutes: intOr(json['negativeCacheTtlMinutes'], 0)),
+      placeholderMinWidth: intOr(
+        json['placeholderMinWidth'],
+        defaults.placeholderMinWidth,
+      ),
+      guochanChainEnabled:
+          json['guochanChainEnabled'] as bool? ?? defaults.guochanChainEnabled,
+      requestTimeoutSeconds: intOr(
+        json['requestTimeoutSeconds'],
+        defaults.requestTimeoutSeconds,
+      ),
+      totalBudgetSeconds: intOr(
+        json['totalBudgetSeconds'],
+        defaults.totalBudgetSeconds,
+      ),
+      maxAdaptersPerScrape: intOr(
+        json['maxAdaptersPerScrape'],
+        defaults.maxAdaptersPerScrape,
+      ),
+      // S6 一次性迁移：老存档没有 guochanChainEnabled 键，
+      // 说明从没存过 S6 字段——把 S6 新增的链上站
+      // （avwiki/guochan，出厂默认启用）并入启用集，否则
+      // 升级用户的素人/国产链会被启用集挡住、形同没加。
+      // S6 之后存过的档以用户勾选为准，不再并入。
+      enabledSites:
+          setOf(json['enabledSites'], defaults.enabledSites).union(
+            json.containsKey('guochanChainEnabled')
+                ? const <String>{}
+                : const {'avwiki', 'guochan'},
+          ),
       javdbCookie: json['javdbCookie'] as String? ?? defaults.javdbCookie,
       javdbImageCdnRewrite:
           json['javdbImageCdnRewrite'] as bool? ??
@@ -286,9 +408,16 @@ abstract final class PanScrapeDefaults {
     'cnmdb',
     'madouqu',
     'mdtv',
+    // S6 新增链上站（素人链 avwiki、国产/自拍链 guochan
+    // 站）：与各链第一梯队同列默认启用。
+    'avwiki',
+    'guochan',
   };
 
-  /// 默认勾选分类：定稿 12 类全开（用户可在设置里关）。
+  /// 默认勾选分类：定稿 12 类全开（用户可在设置里关）；
+  /// S6 起加自拍类（名单 13 类），新装默认开。老存档的
+  /// 启用集以存档为准（缺自拍类时在设置页勾上即生效，
+  /// 与既有分类同口径，不做强制并入）。
   static const Set<String> defaultEnabledCategories = {
     'movie',
     'tv',
@@ -301,6 +430,7 @@ abstract final class PanScrapeDefaults {
     'domestic_adult',
     'western',
     'amateur',
+    'zipai',
     'unidentified',
   };
 
@@ -362,11 +492,41 @@ abstract final class PanScrapeDefaults {
       'fc2': ['local', 'javdb', 'fc2ppvdb', 'fc2club', 'fc2hub', 'fc2'],
       // 连写 cid：多为 FANZA 素人/同人，DMM 直查优先。
       'cid': ['local', 'dmm', 'r18dev', 'javdb', 'thejavdb', 'mgstage'],
+      // 素人（S6 新增分型）：MGStage 数字标签与素人厂牌
+      // 前缀——本地→MGStage→舞ワイフ→JavDB→thejavdb→
+      // avwiki→DMM→厂商官网（对齐火蚁 amateur 链）。
+      'amateur': [
+        'local',
+        'mgstage',
+        'mywife',
+        'javdb',
+        'thejavdb',
+        'avwiki',
+        'dmm',
+        'official',
+      ],
+      // 自拍（S6 新增分型）：无番号、中文标题检索——链头
+      // JavDB 是标题检索位（与国产链同构的本壳口径），其
+      // 后国产标题检索四站（对齐火蚁 zipai 链）。
+      'zipai': ['javdb', 'cnmdb', 'madouqu', 'mdtv', 'guochan'],
       // 普通影视：TMDB 主查→豆瓣→Bangumi 中文回退（§4.3）。
       'film': ['tmdb', 'douban', 'bangumi'],
       // 国产成人：标题检索为主——JavDB 标题搜→cnmdb→
-      // madouqu→mdtv→TMDB 兜底（2026-11-28 20:16 追加令）。
-      'domestic': ['javdb', 'cnmdb', 'madouqu', 'mdtv', 'tmdb'],
+      // madouqu→mdtv→TMDB 兜底（2026-11-28 20:16 追加令）；
+      // S6 补挂火蚁国产链的标题检索站（guochan 站本体与
+      // hdouban/lulubar/love6/mmtv，TMDB 仍兜底在尾）。
+      'domestic': [
+        'javdb',
+        'cnmdb',
+        'madouqu',
+        'mdtv',
+        'guochan',
+        'hdouban',
+        'lulubar',
+        'love6',
+        'mmtv',
+        'tmdb',
+      ],
     },
     enabledSites: defaultEnabledSites,
     fieldPriority: {

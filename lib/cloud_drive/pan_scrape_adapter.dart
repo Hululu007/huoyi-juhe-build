@@ -209,6 +209,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
       PanScrapeKind.fc2,
       PanScrapeKind.cid,
       PanScrapeKind.domestic,
+      PanScrapeKind.amateur,
     },
     fields: {..._javFields, 'overview'},
     method: 'local',
@@ -222,6 +223,8 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
       PanScrapeKind.uncensored,
       PanScrapeKind.fc2,
       PanScrapeKind.domestic,
+      PanScrapeKind.amateur,
+      PanScrapeKind.zipai,
     },
     fields: {..._javFields, 'rating'},
     method: 'api',
@@ -233,7 +236,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'dmm': const PanScrapeSiteSpec(
     id: 'dmm',
     name: 'DMM / FANZA',
-    kinds: {PanScrapeKind.coded, PanScrapeKind.cid},
+    kinds: {PanScrapeKind.coded, PanScrapeKind.cid, PanScrapeKind.amateur},
     fields: {..._javFields, 'overview', 'rating'},
     method: 'web',
     fromMdcx: true,
@@ -252,7 +255,12 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'thejavdb': const PanScrapeSiteSpec(
     id: 'thejavdb',
     name: 'TheJavDB 接口',
-    kinds: {PanScrapeKind.coded, PanScrapeKind.uncensored, PanScrapeKind.cid},
+    kinds: {
+      PanScrapeKind.coded,
+      PanScrapeKind.uncensored,
+      PanScrapeKind.cid,
+      PanScrapeKind.amateur,
+    },
     fields: _javFields,
     method: 'api',
     note: 'JavDB 数据 API 化、免 CF（MDCx 通道）；接口形态未实证，B 层登记',
@@ -321,7 +329,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'mgstage': const PanScrapeSiteSpec(
     id: 'mgstage',
     name: 'MGStage',
-    kinds: {PanScrapeKind.coded, PanScrapeKind.cid},
+    kinds: {PanScrapeKind.coded, PanScrapeKind.cid, PanScrapeKind.amateur},
     fields: {'title', 'cover', 'actress'},
     method: 'web',
     requiresCookie: true,
@@ -372,7 +380,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'official': const PanScrapeSiteSpec(
     id: 'official',
     name: '制作商官网',
-    kinds: {PanScrapeKind.coded},
+    kinds: {PanScrapeKind.coded, PanScrapeKind.amateur},
     fields: {'title', 'cover'},
     method: 'web',
     fromMdcx: true,
@@ -413,7 +421,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'mywife': const PanScrapeSiteSpec(
     id: 'mywife',
     name: '舞ワイフ',
-    kinds: {PanScrapeKind.coded, PanScrapeKind.cid},
+    kinds: {PanScrapeKind.coded, PanScrapeKind.cid, PanScrapeKind.amateur},
     fields: {'title', 'cover', 'actress'},
     method: 'web',
     fromMdcx: true,
@@ -493,7 +501,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'cnmdb': const PanScrapeSiteSpec(
     id: 'cnmdb',
     name: '国产传媒库 CNMDB',
-    kinds: {PanScrapeKind.domestic, PanScrapeKind.coded},
+    kinds: {PanScrapeKind.domestic, PanScrapeKind.coded, PanScrapeKind.zipai},
     fields: {'title', 'cover', 'actress'},
     method: 'web',
     fromMdcx: true,
@@ -502,7 +510,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'madouqu': const PanScrapeSiteSpec(
     id: 'madouqu',
     name: '麻豆区',
-    kinds: {PanScrapeKind.domestic},
+    kinds: {PanScrapeKind.domestic, PanScrapeKind.zipai},
     fields: {'title', 'cover'},
     method: 'web',
     fromMdcx: true,
@@ -510,7 +518,7 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
   'mdtv': const PanScrapeSiteSpec(
     id: 'mdtv',
     name: 'MDTV',
-    kinds: {PanScrapeKind.domestic},
+    kinds: {PanScrapeKind.domestic, PanScrapeKind.zipai},
     fields: {'title', 'cover'},
     method: 'web',
     fromMdcx: true,
@@ -591,6 +599,29 @@ final Map<String, PanScrapeSiteSpec> panScrapeSiteSpecs = {
     method: 'web',
     fromMdcx: true,
     note: 'FC2 PPV 数据库',
+  ),
+  // ---- S6 补站（对齐火蚁已接入、本壳此前缺的两站，均为
+  // 规格型：火蚁侧是 generic 规格＋通用适配器，本壳 B 层
+  // 登记口径与 cnmdb 等站一致——规格在、取数走 B 层） ----
+  'avwiki': const PanScrapeSiteSpec(
+    id: 'avwiki',
+    name: 'AVWiki',
+    kinds: {PanScrapeKind.amateur},
+    fields: {'title', 'actress'},
+    method: 'web',
+    note:
+        '素人女优名库（火蚁 amateur 链成员）：av-wiki.net 按码检索；'
+        '本壳 B 层登记',
+  ),
+  'guochan': const PanScrapeSiteSpec(
+    id: 'guochan',
+    name: '国产AV库',
+    kinds: {PanScrapeKind.domestic, PanScrapeKind.zipai},
+    fields: {'title', 'cover'},
+    method: 'web',
+    note:
+        '国产成人标题检索站（火蚁 guochan/zipai 链成员）：'
+        'guochanav.com 按标题检索；本壳 B 层登记',
   ),
 };
 
@@ -727,8 +758,10 @@ String _groupOfKind(PanScrapeKind kind, PanScrapeSiteSpec spec) =>
       PanScrapeKind.coded => 'coded',
       PanScrapeKind.uncensored => 'uncensored',
       PanScrapeKind.fc2 => 'fc2',
-      PanScrapeKind.cid => 'cid',
-      PanScrapeKind.domestic => 'domestic',
+      // 素人型归「素人 · 连写 cid」组（同分类同组）。
+      PanScrapeKind.cid || PanScrapeKind.amateur => 'cid',
+      // 自拍型归国产成人组（标题检索站同组）。
+      PanScrapeKind.domestic || PanScrapeKind.zipai => 'domestic',
       PanScrapeKind.film => spec.id == 'tmdb' ? 'film_tmdb' : 'film_cn',
     };
 
