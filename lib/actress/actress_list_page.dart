@@ -25,6 +25,8 @@ import 'actress_nvku_cache.dart';
 import 'actress_sql_import.dart';
 import 'actress_sql_import_controller.dart';
 import 'actress_sql_import_section.dart';
+import 'whos_crawl_section.dart';
+import '../widgets/xp/xp_whos_crawl_window.dart';
 import 'actress_db_import.dart';
 import 'actress_db_kind.dart';
 import 'actress_db_manage_page.dart';
@@ -1641,8 +1643,10 @@ class _ActressListPageState extends State<ActressListPage> {
             : Text('${overview.personsWithWorks} 位演员'),
         actions: _toolbarActions(),
       ),
-      body: _withPageBackground(
-        Column(
+      body: Stack(
+        children: [
+          _withPageBackground(
+            Column(
         children: [
           if (!widget.showTitle) _buildEmbeddedToolbar(colors),
           // 2026-11-22 用户令「把演员那一栏所有全部放最顶部」：全部/
@@ -1738,9 +1742,14 @@ class _ActressListPageState extends State<ActressListPage> {
                   ),
               ],
             ),
+            ),
+          ],
+            ),
           ),
+          // 一键爬取 XP 窗口宿主（窗口/最小化小条挂这里，任务
+          // 本体在 WhosCrawlService 里、与窗口显隐脱钩）。
+          const WhosCrawlWindowHost(),
         ],
-        ),
       ),
     );
   }
@@ -2659,6 +2668,9 @@ class _ActressSettingsSheetState extends State<_ActressSettingsSheet> {
                     ? host._cancelSqlImport
                     : null,
               ),
+              // 一键爬取 whos（2026-12-03 用户令）：入口只放
+              // 状态与开窗钮，点开直接弹 XP 爬取窗口。
+              const WhosCrawlSection(),
               // 2026-11-25 数据库管理入口（与导入同区）：库信息、
               // 表格导入更新、导出、备份恢复、删除数据库都在里面。
               // 从宿主齿轮打开时宿主弹层已有同一入口，不重复摆。
