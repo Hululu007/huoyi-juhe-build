@@ -1,5 +1,6 @@
 package com.hongmeng.yingshi
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
@@ -17,6 +18,8 @@ class MainActivity : FlutterActivity() {
     // 过渡事件漏发导致的 HardwareKeyboard 派发丢失影响。
     private var volumeKeyEnabled = false
     private var volumeChannel: MethodChannel? = null
+    // 核心库导入后的立即重启通道（fqapp/core_restart），见 scheduleAppRestart。
+    private var coreRestartChannel: MethodChannel? = null
 
     override fun getFlutterShellArgs(): FlutterShellArgs = super.getFlutterShellArgs().also {
         // Runs before the engine/FlutterLoader starts; configureFlutterEngine is
@@ -87,6 +90,44 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        }
+
+        // 核心库重启通道：导入核心选「立即重启生效」时，Dart 调 restart，
+        // 主进程把自己的 pid 交给独立进程的 CoreRestartActivity 交接。
+        coreRestartChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "fqapp/core_restart",
+        ).also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                if (call.method == "restart") {
+                    scheduleAppRestart(result)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        coreRestartChannel?.setMethodCallHandler(null)
+        coreRestartChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun scheduleAppRestart(result: MethodChannel.Result) {
+        try {
+            val intent = Intent(this, CoreRestartActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                putExtra(CoreRestartActivity.EXTRA_MAIN_PID, android.os.Process.myPid())
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (error: Exception) {
+            result.error(
+                "RESTART_FAILED",
+                "Unable to schedule app restart",
+                error.message,
+            )
         }
     }
 
