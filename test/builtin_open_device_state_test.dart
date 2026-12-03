@@ -9,10 +9,11 @@
 //
 // 本组验证纯 Dart 直读装载（SiteLibraryService 的
 // _loadBundledDirect：解包内 .sql.gz、全量校验、落盘代码
-// 文件、组装直播源）在此设备态下让五区（影视/直播/小说/
-// 漫画/听书）内置站既显示又能打开：
-// - 服务层：639 站全量、五区分区计数对账、直播 26 源组装；
-// - 登记层：syncSqlSites 建真行，影视弹窗 xp=0 内置区 138；
+// 文件、组装直播源）在此设备态下让各区（直播/小说/漫画/
+// 听书/短剧）内置站既显示又能打开：
+// - 服务层：255 站全量、分区计数对账、直播 26 源组装；
+// - 登记层：syncSqlSites 建真行，影视弹窗 xp=0 内置区 0
+//   （2026-12-03 影视内置站摘除，影视区只剩用户装入的站）；
 // - 打开层：逐区至少一站 clientFor 拿到真客户端（py/legado
 //   内层类型＋代码文件在盘），直播清单源真解析出频道；
 // - 直读态不被顺手 load() 冲掉；直读戳落盘、二次冷启走快路
@@ -87,12 +88,12 @@ void main() {
       // ── 服务层：全量与分区对账 ─────────────────────────
       expect(service.imported, isTrue, reason: '直读应装成');
       expect(service.isBundledLoad, isTrue);
-      expect(service.stations, hasLength(639));
+      expect(service.stations, hasLength(255));
       final byZone = <String, int>{};
       for (final station in service.stations) {
         byZone[station.zone] = (byZone[station.zone] ?? 0) + 1;
       }
-      expect(byZone['video'], 472, reason: '影视区站点数');
+      expect(byZone['video'], 88, reason: 'video 区只剩短剧路由 backing 行');
       expect(byZone['novel'], 100, reason: '小说区站点数');
       expect(byZone['comic'], 16, reason: '漫画区站点数');
       expect(byZone['audio'], 8, reason: '听书区站点数');
@@ -114,7 +115,7 @@ void main() {
       // ── 直读态不被顺手 load() 冲掉（syncSqlSites 会调）──
       await service.load();
       expect(service.imported, isTrue, reason: 'load() 不许冲掉直读态');
-      expect(service.stations, hasLength(639));
+      expect(service.stations, hasLength(255));
 
       // ── 登记层：对账建真行、影视弹窗计数对账 ───────────
       final registry = SourceRegistry.instance;
@@ -126,7 +127,7 @@ void main() {
       final sqlRows = registry.custom
           .where((entry) => entry.extra['sqlManaged'] == true)
           .toList();
-      expect(sqlRows, hasLength(562), reason: '可建登记行的站点数');
+      expect(sqlRows, hasLength(178), reason: '可建登记行的站点数');
       final dialog = videoZoneSiteEntries(
         registry.custom,
         0,
@@ -134,10 +135,14 @@ void main() {
       );
       final builtinCount =
           dialog.where((entry) => entry.zone == SiteGridZone.builtin).length;
-      expect(builtinCount, 138, reason: 'xp=0 影视弹窗内置区基线');
+      expect(builtinCount, 0, reason: 'xp=0 影视弹窗内置区（影视内置站已摘除）');
+      // 影视站确实不在登记表里（摘除抽查两站：py 与 jar 各一）。
+      expect(registry.customById('seed_91sanji'), isNull);
+      expect(registry.customById('jar:zakatv:ZakaMjv011'), isNull);
 
       // ── 打开层：逐区至少一站真打开到取内容入口 ─────────
-      // 影视（py 站）：客户端内层是 py 客户端、代码文件在盘。
+      // 短剧（py 站，bundle 里 zone 记 video、实际归短剧区）：
+      // 客户端内层是 py 客户端、代码文件在盘。
       final yaguo = registry.customById('seed_yaguo');
       expect(yaguo, isNotNull);
       final yaguoPath = yaguo!.extra['path'] as String;
@@ -148,7 +153,7 @@ void main() {
         reason: 'py 代码文件应已由直读落盘',
       );
       final videoClient = await registry.clientFor('seed_yaguo');
-      expect(videoClient, isNotNull, reason: '影视 py 站应能打开');
+      expect(videoClient, isNotNull, reason: '短剧 py 站应能打开');
       expect(
         (videoClient as SiteHealthTrackingClient).inner,
         isA<PySiteContentClient>(),
@@ -209,7 +214,7 @@ void main() {
       final service = makeBrokenChainService();
       await service.ensureLoadedForRead();
       expect(service.imported, isTrue);
-      expect(service.stations, hasLength(639));
+      expect(service.stations, hasLength(255));
       expect(
         brokenFactoryCalls,
         0,

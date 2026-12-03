@@ -18,13 +18,11 @@ import 'embedded_test_entries.dart';
 /// 视频站与阅读站按登记表顺序拼在一起（纯函数 [visibleFilmZoneSites]
 /// 不分池，widget 层只取其中视频站平铺推荐，阅读站走各自的分站区）。
 ///
-/// 影视区不含短剧：短剧站已在统一表里摘掉。视频行
-/// 382 行 = 分档影视行 314（第 1 档 68 + 第 2 档 80 + 第 3 档 97 +
-/// 第 4 档 69）+ 不分档影视行 68（从未进核心的 jar/种子站
-/// 与 YouTube 行；芽果/AI淫航/幻影AI 各 jar+种子两行共 6 行是
-/// 短剧站，不分档；2026-11-09 复核又摘掉 AI不用钱与黄果漫剧
-/// 2 行种子）；阅读档位按 38 站登记顺序的固定分档
-/// （阅读站表不变，变了再改这里）。
+/// 影视区不含短剧：短剧站已在统一表里摘掉。2026-12-03
+/// 影视内置站摘除后，随包条目里不再有影视站，视频行恒为 0，
+/// 本文件视频侧断言已同步归零；阅读侧不变——阅读档位按 37 站
+/// 登记顺序的固定分档
+/// （2026-12-03 ylxs 摘除登记后经公式复核，各成人站档位不变）。
 /// 行数与 video_page_tier_test 的统一表一致（382 行）；旧注里的
 /// 289 行（240 分档 + 49 不分档）是种子 115 条、登记表 201 站时代
 /// 的数，恢复树里种子 207 条、登记表 273 站时改前真数已是 381 行，
@@ -68,13 +66,11 @@ void main() {
     gateOff();
     final sites = visibleFilmZoneSites(0, entries);
     final video = [for (final s in sites) if (s.kind == 'video') s];
-    // 不分档影视行 65（站点库批 2026-11-27：68 → 65，jar 工具行
-    // MyConfig/push_agent/MyAll 3 行按剔除令不进站点库）+ 第 1 档
-    // 66 = 131；2026-11-29 第 1 档门槛降到 xp 0，初始即开。
-    expect(video.length, 131);
+    // 影视内置站已摘除（2026-12-03 令）：视频行为 0。
+    expect(video.length, 0);
     expect(
       video.any((s) => s.id == 'jar:zakatv:ZakaMjv011'),
-      isTrue,
+      isFalse,
     );
     expect(
       video.any((s) => s.id == 'seed_missav'),
@@ -100,8 +96,8 @@ void main() {
     gateOff();
     final sites = visibleFilmZoneSites(3000, entries);
     final ids = sites.map((s) => s.id).toSet();
-    // 登记表第 1 个视频站（mjv011，jar 行）在第 1 档，初始已可见。
-    expect(ids.contains('jar:zakatv:ZakaMjv011'), isTrue);
+    // 影视站已摘除：mjv011 等内置影视站任何修为下都不出现。
+    expect(ids.contains('jar:zakatv:ZakaMjv011'), isFalse);
     // missav 与鉴黄师钉第 4 档末尾，3000 修为还看不到
     //（missav 只剩种子行）。
     expect(ids.contains('seed_missav'), isFalse);
@@ -110,12 +106,10 @@ void main() {
     // 门槛 8000）3000 修为还看不到。
     expect(ids.contains('1000novel'), isTrue);
     expect(ids.contains('hsvoice31'), isFalse);
-    // 视频不分档 65 + 第 1 档 66 + 第 2 档 116 = 247（站点库批后
-    // 站集变化，逐档数随站集变，见文件头注）；阅读非成人 +
-    // 第 1、2 档。
+    // 视频行恒 0（影视内置站已摘除）；阅读非成人 + 第 1、2 档。
     expect(
       sites.where((s) => s.kind == 'video').length,
-      247,
+      0,
     );
     expect(
       sites.where((s) => s.kind != 'video').length,
@@ -130,7 +124,7 @@ void main() {
     final at8000 = visibleFilmZoneSites(8000, entries);
     expect(
       at8000.where((s) => s.kind == 'video').length,
-      340,
+      0,
     );
     expect(
       at8000.where((s) => s.kind != 'video').length,
@@ -157,7 +151,7 @@ void main() {
     final at15000 = visibleFilmZoneSites(15000, entries);
     expect(
       at15000.where((s) => s.kind == 'video').length,
-      377,
+      0,
     );
     expect(
       at15000.where((s) => s.kind != 'video').length,
@@ -173,14 +167,14 @@ void main() {
   test('炼虚 15000 时全部开完，四类齐全，无重复 id', () {
     gateOff();
     final sites = visibleFilmZoneSites(15000, entries);
-    // 视频 377 行；阅读 38 站。（站点库批口径，见文件头注）
+    // 视频 0 行（影视内置站已摘除）；阅读 37 站。
     expect(
       sites.where((s) => s.kind == 'video').length,
-      377,
+      0,
     );
     expect(
       sites.length,
-      377 + coreReadingSiteIds.length,
+      coreReadingSiteIds.length,
     );
     final kinds = <String, int>{};
     for (final s in sites) {
@@ -190,14 +184,14 @@ void main() {
     for (final kind in coreReadingKinds.values) {
       readingKinds[kind] = (readingKinds[kind] ?? 0) + 1;
     }
-    expect(kinds['video'], 377);
+    expect(kinds['video'] ?? 0, 0);
     expect(kinds['novel'], readingKinds['novel']);
     expect(kinds['comic'], readingKinds['comic']);
     expect(kinds['audio'], readingKinds['audio']);
     final ids = sites.map((s) => s.id).toList();
     expect(ids.toSet().length, ids.length);
-    expect(ids.contains('seed_missav'), isTrue);
-    expect(ids.contains('jar:zakatv:ZakaJavrate'), isTrue);
+    expect(ids.contains('seed_missav'), isFalse);
+    expect(ids.contains('jar:zakatv:ZakaJavrate'), isFalse);
     expect(ids.contains('hsvoice31'), isTrue);
     expect(ids.contains('hysxs'), isTrue);
     // 阅读站名：有中文名的用中文名，没中文名的用 id；与视频站同 id

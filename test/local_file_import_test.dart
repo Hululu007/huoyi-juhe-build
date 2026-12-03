@@ -469,7 +469,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    // 站点库批（2026-11-27）：未导入态页面多了 639 行的未激活名单
+    // 站点库批（2026-11-27）：未导入态页面多了 255 行的未激活名单
     // 组，批量导入按钮被推到名单组之后，滚动次数要放大。
     await tester.scrollUntilVisible(
       find.text('批量导入本地文件（.py / .json / .html）'),

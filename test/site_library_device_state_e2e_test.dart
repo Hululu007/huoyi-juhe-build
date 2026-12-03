@@ -3,15 +3,15 @@
 // 既有站点库测试全用假执行器——SQL 从没被真回放过，真机断点
 // 无从复现。本组用 dart:ffi 直调系统 libsqlite3 做真执行器，
 // 拿随包真资产（assets/site_library/site_library.sql.gz，
-// 639 站）跑 ensure 全链：真解压→真回放→真校验→真换库→
+// 255 站）跑 ensure 全链：真解压→真回放→真校验→真换库→
 // 真 load→LiveSources 组装→登记对账→弹窗计数。
 //
 // 场景：
-// 1. 全新态：无戳无库 → 装出 639、直播 26 源、戳落盘；
+// 1. 全新态：无戳无库 → 装出 255、直播 26 源、戳落盘；
 // 2. 中毒态（旧戳＋坏文件）：+2 时期留下的坏库配好戳 →
-//    自愈重装出 639；
+//    自愈重装出 255；
 // 3. 中毒态（旧戳＋旧 schema 库）：盘上库缺 canon_id 列，
-//    load() 的查询必抛 → 自愈穿落重装出 639；
+//    load() 的查询必抛 → 自愈穿落重装出 255；
 // 4. 冷读态：盘上库完好但本会话服务从未 load（管理页/弹窗
 //    的读法）→ ensureLoadedForRead() 后计数恢复。
 //
@@ -285,7 +285,7 @@ void main() {
 
   Future<void> expectFullyLoaded(SiteLibraryService service) async {
     expect(service.imported, isTrue, reason: '站点库应已装载');
-    expect(service.stations, hasLength(639), reason: '应读出全部 639 站');
+    expect(service.stations, hasLength(255), reason: '应读出全部 255 站');
     expect(service.isBundledLoad, isTrue);
     expect(
       LiveSources.sqlSources,
@@ -310,7 +310,7 @@ void main() {
       isBuiltinEnabled: (_) => true,
     );
     final builtin = dialog.where((e) => e.zone == SiteGridZone.builtin).length;
-    expect(builtin, greaterThanOrEqualTo(36), reason: 'xp=0 时内置区至少 36 站');
+    expect(builtin, 0, reason: 'xp=0 时影视内置区为空（2026-12-03 影视内置站摘除）');
   }
 
   setUp(() async {
@@ -329,7 +329,7 @@ void main() {
   });
 
   test(
-    '场景1 全新态：首启装出 639 站＋直播 26 源＋弹窗内置区有数',
+    '场景1 全新态：首启装出 255 站＋直播 26 源＋影视弹窗内置区为空（摘除令）',
     () async {
       final service = makeService();
       await service.ensureBundledSiteLibraryLoaded();
@@ -339,7 +339,7 @@ void main() {
   );
 
   test(
-    '场景2 中毒态（旧戳＋坏文件）：自愈重装出 639',
+    '场景2 中毒态（旧戳＋坏文件）：自愈重装出 255',
     () async {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('site_library_bundled_asset_sha256_v1', assetSha);
@@ -354,7 +354,7 @@ void main() {
   );
 
   test(
-    '场景3 中毒态（旧戳＋旧 schema 库缺列）：自愈穿落重装出 639',
+    '场景3 中毒态（旧戳＋旧 schema 库缺列）：自愈穿落重装出 255',
     () async {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('site_library_bundled_asset_sha256_v1', assetSha);
@@ -411,7 +411,7 @@ void main() {
       expect(cold.imported, isFalse);
       await cold.ensureLoadedForRead();
       expect(cold.imported, isTrue);
-      expect(cold.stations, hasLength(639));
+      expect(cold.stations, hasLength(255));
       expect(LiveSources.sqlSources, hasLength(26));
     },
     timeout: const Timeout(Duration(minutes: 4)),

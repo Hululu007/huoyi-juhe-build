@@ -300,7 +300,7 @@ void main() {
       const MaterialApp(home: SourceManagementPage()),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    // 站点库批（2026-11-27）：未导入态页面多了 639 行未激活名单组，
+    // 站点库批（2026-11-27）：未导入态页面多了 255 行未激活名单组，
     // 导入入口被推到名单组之后，滚动次数放大。
     await tester.scrollUntilVisible(
       find.text('导入 Python / Jar / JS / XBPQ'),
@@ -335,7 +335,7 @@ void main() {
       const MaterialApp(home: SourceManagementPage()),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    // 站点库批（2026-11-27）：未导入态页面多了 639 行未激活名单组，
+    // 站点库批（2026-11-27）：未导入态页面多了 255 行未激活名单组，
     // 导入入口被推到名单组之后，滚动次数放大。
     await tester.scrollUntilVisible(
       find.text('导入 Python / Jar / JS / XBPQ'),
