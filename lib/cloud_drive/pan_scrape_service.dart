@@ -112,6 +112,20 @@ class PanScrapeService {
       );
     }
 
+    // 国产链独立开关（S6）：与成人链是「与」门，任一关
+    // 国产型都不刮（同上不写负缓存）。
+    if (identity.kind == PanScrapeKind.domestic &&
+        !settings.guochanChainEnabled) {
+      return PanScrapeOutcome(
+        identity: identity,
+        meta: null,
+        complete: false,
+        categoryId: 'unidentified',
+        fromCache: false,
+        visitedSites: const [],
+      );
+    }
+
     if (!force) {
       final cached =
           await cache.byItem(itemKey) ??
@@ -138,11 +152,31 @@ class PanScrapeService {
     final visited = <String>[];
     var chainErrored = false;
     PanScrapedMeta? merged;
+    // S6 链上三闸（对齐火蚁引擎）：单站适配器级超时、单
+    // 次总预算、最多打站数——都读设置档，0＝不限。预算/
+    // 站数到顶停链，已收集结果照常合并落盘。
+    final startedAtMs = _nowMs();
+    var tried = 0;
     for (final siteId in chain) {
       final adapter = adapters[siteId];
       if (adapter == null) continue;
+      if (settings.maxAdaptersPerScrape > 0 &&
+          tried >= settings.maxAdaptersPerScrape) {
+        break;
+      }
+      if (settings.totalBudgetSeconds > 0 &&
+          _nowMs() - startedAtMs > settings.totalBudgetSeconds * 1000) {
+        break;
+      }
+      tried++;
       visited.add(siteId);
-      final fetched = await _fetchWithRateLimit(adapter, identity);
+      final pending = _fetchWithRateLimit(adapter, identity);
+      final fetched = settings.requestTimeoutSeconds > 0
+          ? await pending.timeout(
+              Duration(seconds: settings.requestTimeoutSeconds),
+              onTimeout: () => (meta: null, errored: true),
+            )
+          : await pending;
       if (fetched.errored) chainErrored = true;
       final meta = fetched.meta;
       if (meta != null && !meta.isEmpty) {
@@ -153,6 +187,14 @@ class PanScrapeService {
     }
     merged ??= bySite.isEmpty ? null : PanScrapeMerger.merge(bySite, settings);
     if (merged != null && merged.isEmpty) merged = null;
+
+    // 合并后封面校验（S6，对齐火蚁 _validateCover）：最
+    // 终封面是占位图/小图时按封面优先级在已收集结果里
+    // 换下一张，全灭清空——不拿占位图冒充刮成。
+    if (merged != null) {
+      merged = await _validateMergedCover(merged, bySite);
+      if (merged.isEmpty) merged = null;
+    }
 
     // 头像补缺：合并后仍缺头像的女优名，按 gFriends 等
     // 头像源补（注入了 filler 才做；补不到留空不编造）。
@@ -197,11 +239,14 @@ class PanScrapeService {
     }
 
     // 正负结果都带上原始文件名：海报墙点卡直达靠它种条目。
+    // 分类一并落账（S6）：代次失效判「无证据默认电视
+    // 剧」要用当次判定分类。
     await cache.put(
       itemKey,
       identity.stableKey,
       merged,
       fileName: identity.rawName,
+      categoryId: panClassify(identity, merged),
     );
     return _outcome(
       identity,
@@ -214,6 +259,143 @@ class PanScrapeService {
 
   bool _isComplete(PanScrapedMeta meta) =>
       settings.successNeedsCoverAndTitle ? meta.isComplete : !meta.isEmpty;
+
+  /// 封面探图的等待预算：真网探图最多等这么久，等不到
+  /// 按未知放行——校验不许把刮削主链拖在图片下载上。
+  static const _coverProbeBudget = Duration(seconds: 3);
+
+  /// 探一张封面的宽：取到图头且解出尺寸回宽，其余（取
+  /// 不到/解不出/抛错）回 null＝未知。
+  Future<int?> _probeCoverWidth(String url) async {
+    try {
+      final bytes = await deps.bytes(url);
+      return panImageSizeOf(bytes)?.width;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 封面收不收（S6，对齐火蚁 ScrapeHttp.acceptCover）：
+  /// 占位地址特征直接拒；尺寸探得到且宽小于设置阈值
+  /// 拒；探不到尺寸不拒（加密图床等合法形态、网络不通
+  /// 都按未知处理，不凭探测失败误杀真图）。
+  ///
+  /// 探图等待有界（[_coverProbeBudget]，走服务自己的
+  /// sleeper 时钟）：先给探图几个微任务回合的机会——注
+  /// 入的假取数/本地缓存这类即时结果当场落地；真网慢探
+  /// 超预算即按未知放行，迟到的探图结果丢弃。校验因此
+  /// 不会把 scrape 拖进真网等待（队列测试的假时钟下同
+  /// 理即时收口）。
+  Future<bool> _acceptCover(String url, Map<String, bool> probeCache) async {
+    if (url.isEmpty || panIsPlaceholderCoverUrl(url)) return false;
+    final cached = probeCache[url];
+    if (cached != null) return cached;
+    int? width;
+    var answered = false;
+    final probe = _probeCoverWidth(url).then((w) {
+      width = w;
+      answered = true;
+    });
+    for (var i = 0; i < 8 && !answered; i++) {
+      await Future<void>.value();
+    }
+    if (!answered) {
+      await Future.any([probe, _sleeper(_coverProbeBudget)]);
+    }
+    final accepted = width == null || width! >= settings.placeholderMinWidth;
+    probeCache[url] = accepted;
+    return accepted;
+  }
+
+  /// 合并后封面校验（S6）：最终封面过不了 [_acceptCover]
+  /// 时，按封面字段优先级在已收集的各站结果里换下一张
+  /// （最多探 3 张）；全灭则清空封面（成功门槛自然不
+  /// 过）。竖版海报与封面同址时跟随封面命运，不同址时
+  /// 独立验、不过清掉。
+  Future<PanScrapedMeta> _validateMergedCover(
+    PanScrapedMeta merged,
+    Map<String, PanScrapedMeta> bySite,
+  ) async {
+    if (merged.cover.isEmpty && merged.poster.isEmpty) return merged;
+    final probeCache = <String, bool>{};
+    var cover = merged.cover;
+    var poster = merged.poster;
+    final sources = Map<String, String>.from(merged.fieldSources);
+    if (cover.isNotEmpty && !await _acceptCover(cover, probeCache)) {
+      String? replacement;
+      var probes = 0;
+      final order = <String>[
+        ...settings.priorityFor('cover'),
+        ...bySite.keys,
+      ];
+      final seen = <String>{};
+      for (final site in order) {
+        if (probes >= 3) break;
+        if (!seen.add(site)) continue;
+        final candidate = bySite[site]?.cover ?? '';
+        if (candidate.isEmpty || candidate == cover) continue;
+        probes++;
+        if (await _acceptCover(candidate, probeCache)) {
+          replacement = candidate;
+          sources['cover'] = site;
+          break;
+        }
+      }
+      cover = replacement ?? '';
+      if (replacement == null) sources.remove('cover');
+    }
+    if (poster.isNotEmpty) {
+      if (poster == merged.cover) {
+        // 海报与原封面同址：跟随封面命运（保留/换图/清空），
+        // 来源记账同步跟随。
+        poster = cover;
+        if (poster.isEmpty) {
+          sources.remove('poster');
+        } else if (sources.containsKey('cover')) {
+          sources['poster'] = sources['cover']!;
+        }
+      } else if (!await _acceptCover(poster, probeCache)) {
+        poster = '';
+        sources.remove('poster');
+      }
+    }
+    if (cover == merged.cover && poster == merged.poster) return merged;
+    return _rebuildMeta(
+      merged,
+      cover: cover,
+      poster: poster,
+      fieldSources: sources,
+    );
+  }
+
+  PanScrapedMeta _rebuildMeta(
+    PanScrapedMeta base, {
+    required String cover,
+    required String poster,
+    required Map<String, String> fieldSources,
+  }) {
+    return PanScrapedMeta(
+      title: base.title,
+      originalTitle: base.originalTitle,
+      cover: cover,
+      poster: poster,
+      coverNoWatermark: base.coverNoWatermark,
+      stills: base.stills,
+      overview: base.overview,
+      actresses: base.actresses,
+      actressAvatars: base.actressAvatars,
+      rating: base.rating,
+      releaseDate: base.releaseDate,
+      series: base.series,
+      maker: base.maker,
+      director: base.director,
+      durationMinutes: base.durationMinutes,
+      code: base.code,
+      tmdbId: base.tmdbId,
+      sourceSite: base.sourceSite,
+      fieldSources: fieldSources,
+    );
+  }
 
   PanScrapeOutcome _outcome(
     PanScrapeIdentity identity,
