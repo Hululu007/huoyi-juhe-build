@@ -63,6 +63,12 @@ class ComicReaderPage extends StatefulWidget {
   /// 保留作者/徽标；其他入口省略，按 [bookId]/[title]/[cover] 兜底成漫画条目。
   final MediaItem? shelfItem;
 
+  /// 页内换源入口（与 ReaderPage 同款）：非空时顶栏挂「换源」钮，点开同一套
+  /// 引擎换源面（`showEngineSourceSwitch`，漫画取 `{comic, mixed}`）；
+  /// 为空时不挂钮——详情页直开等入口沿用旧态。补项裁决：主聊 2026-12-03
+  /// 13:50 定「补」（F2 换开原生面后页内换源钮不可悄悄丢掉）。
+  final void Function(int index)? onSwitchSource;
+
   const ComicReaderPage({
     super.key,
     required this.bookId,
@@ -76,6 +82,7 @@ class ComicReaderPage extends StatefulWidget {
     this.apiClient,
     this.cache,
     this.shelfItem,
+    this.onSwitchSource,
   });
 
   @override
