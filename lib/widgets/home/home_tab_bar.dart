@@ -23,6 +23,10 @@ const homeCategories = [
   HomeCategory('漫剧', Icons.circle),
   HomeCategory('漫画', Icons.circle),
   HomeCategory('听书', Icons.circle),
+  // 短篇档（UGC 短故事）：内容走专属信息流，不拉书城流——挂载口径
+  // 与网盘档同构（见 home_page 的 _contentSlivers 与 HomeNotifier 的
+  // isUgcStoryTab）。必须排在网盘之前：网盘档有「末位」口径的测试钉着。
+  HomeCategory('短篇', Icons.circle),
   // 网盘档：其余七项都用 Icons.circle 占位，这项给贴切的云盘图标
   // Icons.cloud_outlined（条带实际只画文字，图标是分类元数据）。
   HomeCategory(panHomeCategoryLabel, Icons.cloud_outlined),
