@@ -517,9 +517,40 @@ Future<void> openDramaSitePlayback(
     );
   }
 
+  // F3 兜底分流接线：形态判成 video 时按登记类型改判（纯函数
+  // adaptPlayKindForEntry 在 nonvideo_play.dart）。只在出口做——
+  // DramaPlaySourceCache 里仍存原始地址，逐章重走同口径；核心站/
+  // 未登记站 entry 为空、registeredType 为 null，行为与改前一致。
+  final registeredType = registeredPlayTypeFor(entry?.contentType);
+  Future<({PlayUrlKind kind, DramaPlaySource source})> resolveAdapted(
+    Chapter chapter,
+  ) async {
+    final source = await resolveSource(chapter);
+    final adapted = adaptPlayKindForEntry(
+      source.url,
+      registeredType: registeredType,
+      chapterTitle: chapter.title,
+    );
+    if (adapted.url == source.url) return (kind: adapted.kind, source: source);
+    return (
+      kind: adapted.kind,
+      source: DramaPlaySource(
+        url: adapted.url,
+        keyHex: source.keyHex,
+        headers: source.headers,
+        variants: source.variants,
+        forceMpv: source.forceMpv,
+        originalUrl: source.originalUrl,
+      ),
+    );
+  }
+
   DramaPlaySource first;
+  PlayUrlKind firstKind;
   try {
-    first = await resolveSource(chapters[safeIndex]);
+    final resolvedFirst = await resolveAdapted(chapters[safeIndex]);
+    first = resolvedFirst.source;
+    firstKind = resolvedFirst.kind;
   } catch (error) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -531,7 +562,7 @@ Future<void> openDramaSitePlayback(
     return;
   }
   if (!context.mounted) return;
-  switch (classifyPlayUrl(first.url)) {
+  switch (firstKind) {
     case PlayUrlKind.novel:
       final engineBookId = 'engine:$siteId:$seriesId';
       var readerStart = safeIndex;
@@ -560,8 +591,9 @@ Future<void> openDramaSitePlayback(
             chapters: chapters,
             startIndex: readerStart,
             localOnly: true,
-            chapterLoader: (chapter) async =>
-                parseNovelPayload((await resolveSource(chapter)).url).content,
+            chapterLoader: (chapter) async => parseNovelPayload(
+              (await resolveAdapted(chapter)).source.url,
+            ).content,
             shelfItem: MediaItem(
               id: engineBookId,
               title: title,
@@ -606,7 +638,7 @@ Future<void> openDramaSitePlayback(
             episodes: chapters,
             startIndex: safeIndex,
             resolve: (chapter) async =>
-                parsePicsUrls((await resolveSource(chapter)).url),
+                parsePicsUrls((await resolveAdapted(chapter)).source.url),
             onIndexChanged: saveIndex,
             onAddToShelf: () => addToShelf(kind: 'manga'),
             onSwitchSource: (index) => showEngineSourceSwitch(
@@ -682,6 +714,23 @@ Future<void> openDramaSitePlayback(
           ),
         ),
       );
+  }
+}
+
+/// 登记内容类型 → F3 兜底分流的登记形态：只有阅读三区参与兜底，
+/// video/mixed/未登记一律 null（行为零变化）；music 与书架口径
+/// 一致按音频算（[engineShelfKindFor] 同口径）。
+RegisteredPlayType? registeredPlayTypeFor(ContentType? type) {
+  switch (type) {
+    case ContentType.novel:
+      return RegisteredPlayType.novel;
+    case ContentType.comic:
+      return RegisteredPlayType.comic;
+    case ContentType.audio:
+    case ContentType.music:
+      return RegisteredPlayType.audio;
+    default:
+      return null;
   }
 }
 
