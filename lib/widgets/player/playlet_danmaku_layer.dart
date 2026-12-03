@@ -23,10 +23,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/playlet_comment.dart';
 import '../../services/danmaku_layout.dart';
+import '../../services/transform/settings_account.dart';
 import 'playlet_danmaku_settings.dart';
 
 /// 同时出现在屏幕上的弹幕行距：字号 × 行高系数 + 2.4
@@ -71,7 +71,7 @@ String danmakuLengthError(int length, {required int min, required int max}) {
 }
 
 /// 官方开关落盘（video_danmaku_switch_sp / key_enable_danmaku_by_user）的
-/// 本地等价：键名一致，存在 SharedPreferences 里。
+/// 本地等价：键名一致，存储走设置当前账（S5）。
 class DanmakuPreference {
   const DanmakuPreference._();
 
@@ -83,13 +83,18 @@ class DanmakuPreference {
   static const defaultEnabled = true;
 
   static Future<bool> load() async {
-    final store = await SharedPreferences.getInstance();
-    return store.getBool('$spName/$key') ?? defaultEnabled;
+    // 持久化后端＝设置当前账（S5）：弹幕总开关是对表①类。
+    return await SettingsAccountHub.instance.current.getBool(
+          '$spName/$key',
+        ) ??
+        defaultEnabled;
   }
 
   static Future<void> save(bool enabled) async {
-    final store = await SharedPreferences.getInstance();
-    await store.setBool('$spName/$key', enabled);
+    await SettingsAccountHub.instance.current.setBool(
+      '$spName/$key',
+      enabled,
+    );
   }
 }
 
@@ -274,6 +279,51 @@ class DanmakuLoadResult {
 /// 模型已读取官方回包的 `expand.offset_time`（毫秒），这里保留原时间轴。
 List<PlayletComment> danmakuFromPage(PlayletCommentPage page) =>
     List<PlayletComment>.unmodifiable(page.comments);
+
+/// 竖屏行数路径的生效轨道数（S5 对表②类）：海量弹幕关＝设置
+/// 行数；开＝下限抬到 8（火蚁 overlay 的 maxRows 4→8 同口径）。
+/// 横屏密度与显示区域百分比两条路径由用户显式档位/面积决定，
+/// 不经这里、不叠加。
+int danmakuPortraitTrackCount(DanmakuSettings settings) =>
+    settings.massive
+    ? math.max(settings.lineCount, 8)
+    : settings.lineCount;
+
+/// 随机彩色的色板（亮色系，压在视频画面上可读；白色仍是首项，
+/// 与关时的观感衔接）。
+const danmakuPalette = <int>[
+  0xFFFFFF,
+  0xFFD54F,
+  0x81D4FA,
+  0xA5D6A7,
+  0xF48FB1,
+  0xCE93D8,
+  0xFFAB91,
+];
+
+/// 一条弹幕的渲染色：随机彩色关＝官方白（带不透明度）；
+/// 开＝按条目 id 稳定散列取色板（FNV-1a，同条同色、跨帧不闪）。
+Color danmakuColorFor(
+  String entryId, {
+  required bool randomColor,
+  required int alpha,
+}) {
+  final opacity = alpha.clamp(0, 255) / 255;
+  if (!randomColor) {
+    return Color.fromRGBO(255, 255, 255, opacity);
+  }
+  var hash = 0x811c9dc5;
+  for (final unit in entryId.codeUnits) {
+    hash = ((hash ^ unit) * 0x01000193) & 0xFFFFFFFF;
+  }
+  final rgb = danmakuPalette[hash % danmakuPalette.length];
+  return Color.fromRGBO(
+    (rgb >> 16) & 0xFF,
+    (rgb >> 8) & 0xFF,
+    rgb & 0xFF,
+    opacity,
+  );
+}
 
 /// 弹幕渲染层：按当前进度把时间轴上的弹幕画到屏幕上。
 // Note: 200ms 进度事件与逐帧绘制分离，见
@@ -525,7 +575,7 @@ class _PlayletDanmakuLayerState extends State<PlayletDanmakuLayer>
       _tracks = math.max(1, (height * percent / 100 / _pitch).floor());
       return;
     }
-    var tracks = widget.settings.lineCount;
+    var tracks = danmakuPortraitTrackCount(widget.settings);
     if (widget.landscape) {
       final tier = widget.settings.lineSpaceTier.clamp(1, 4);
       if (tier == 1) {
@@ -623,11 +673,15 @@ class _PlayletDanmakuLayerState extends State<PlayletDanmakuLayer>
 
   Widget _bubble(PlayletComment entry) {
     // 官方字号/透明度来自 danmaku_config（DanmakuTextSize 5 档，
-    // key_alpha 默认 255）。
+    // key_alpha 默认 255）。随机彩色（S5 对表②类）开后按条目取色。
     final style = TextStyle(
       fontSize: widget.settings.fontSize,
       fontWeight: widget.settings.fontWeight,
-      color: Color.fromRGBO(255, 255, 255, widget.settings.alpha / 255),
+      color: danmakuColorFor(
+        entry.id,
+        randomColor: widget.settings.randomColor,
+        alpha: widget.settings.alpha,
+      ),
       shadows: const [Shadow(color: Colors.black54, blurRadius: 2)],
     );
     final strokeWidth = widget.settings.strokeWidthClamped;

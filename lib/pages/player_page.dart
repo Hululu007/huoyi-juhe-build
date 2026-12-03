@@ -54,6 +54,7 @@ import '../services/player_layout_preferences.dart';
 import '../services/player_load_diagnostics.dart';
 import '../services/player_display_preferences.dart';
 import '../services/player_preferences.dart';
+import '../services/transform/settings_account.dart';
 import '../services/player_menu_preferences.dart';
 import '../services/player_sleep_timer.dart';
 import '../services/drama_mute_preferences.dart';
@@ -1772,6 +1773,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   bool _canPrefetch(int generation, NativePlayer player) =>
+      // 预加载门控（S5 对表②类）：火蚁包账关掉预加载时，源预取与
+      // 下一集预热都不发；内置态此门恒开、行为一字不变。
+      !PackPlaybackSettings.prefetchBlocked &&
       _current(generation, player) &&
       !_switchingSeries &&
       _appActive &&
