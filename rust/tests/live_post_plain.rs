@@ -25,6 +25,7 @@ fn gz(plain: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send(
     http: &HttpTransport,
     identity: &V5Identity<'_>,
