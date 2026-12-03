@@ -14,14 +14,14 @@ void main() {
   // 与 ensureBuiltinJarSites 补齐 lifecycle 的用例改查随包名单；
   // 注册对账/幂等/关站不复活的 lifecycle 覆盖已移
   // test/site_library_registry_test.dart（syncSqlSites 对账组）。
-  test('jar 登记在站点库名单里：248 行、键唯一、排除站 6 个仍在账', () {
+  test('jar 登记在站点库名单里：35 行、键唯一、排除站 6 个仍在账', () {
     final raw = File('assets/site_library/roster.json').readAsStringSync();
     final stations =
         (jsonDecode(raw) as Map<String, dynamic>)['stations'] as List;
     final jarRows = stations
         .where((s) => (s as Map<String, dynamic>)['kind'] == 'jarImport')
         .toList();
-    expect(jarRows.length, 248);
+    expect(jarRows.length, 35); // 2026-12-03 影视 jar 站摘除后：短剧路由 34 行＋听书 1 行（飞卢听书）
     for (final row in jarRows) {
       final s = row as Map<String, dynamic>;
       expect(s['siteId'], startsWith('jar:'), reason: '${s['id']}');

@@ -1643,7 +1643,8 @@ class SiteLibraryService {
     return flight;
   }
 
-  /// 包内打包站点库资产（站点段单段化后 gzip 随包，639 站）。
+  /// 包内打包站点库资产（站点段单段化后 gzip 随包，255 站；
+  /// 2026-12-03 影视内置站摘除后只剩阅读/直播/短剧与短剧路由行）。
   static const bundledSiteLibraryAssetPath =
       'assets/site_library/site_library.sql.gz';
 
@@ -2004,7 +2005,7 @@ class SiteLibraryService {
   /// 资产落临时 .sql.gz、走单段导入路（全套结构/哈希/验签校
   /// 验）落盘成正式库并记戳。本版起站点以打包为准：老用户已
   /// 有自己导入的站点库、但还没有打包戳时，也装载一次覆盖
-  /// （内容同源 639 站，无损）。全程 fail-soft：任何失败只当
+  /// （内容同源 255 站，无损）。全程 fail-soft：任何失败只当
   /// 没装上，绝不抛、不挡启动。
   ///
   /// 自愈口径（2026-11-29 站点全失修复批，用户真机报切站三

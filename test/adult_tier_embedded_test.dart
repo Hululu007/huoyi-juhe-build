@@ -169,17 +169,12 @@ void main() {
     );
   });
 
-  test('内嵌站全有档位：站点库条目 + 核心 3 站覆盖分档表（zy360 除外）', () {
-    // 站点库批（2026-11-27）适配：登记来源改站点库条目
-    // （embeddedTestEntries，按随包名单搭）。分档表 377 个 id 里
-    // zy360 的 py 种子按评估剔除令未进站点库、jar 里也没有此站，
-    // 该 id 暂成孤儿（种子文件其实在盘上，恢复与否待定版）。
-    // 本 helper 按口径不搭 nativeGate 与直播行：2026-11-28 补入的
-    // 96 站里，阅读原生独占 17 站（核心阅读站，hysxs 另有 jar 行
-    // 已覆盖）与直播独占 25 站（m3u/直播平台，bnzb 另有 jar 行
-    // 已覆盖）不在本测试的条目形态内，由 adult_gate_alignment_
-    // test 的逐行查档断言覆盖；本测试覆盖数 = 377 − zy360
-    // − 17 − 25 = 334。
+  test('内嵌条目里有档位的只剩短剧路由行与成人小说书源行（61 个 canon）', () {
+    // 2026-12-03 影视内置站摘除后：embeddedTestEntries 里带档位
+    // 的行只剩短剧路由 backing 行（成人短剧站，档位登记在游戏侧
+    // 分档表里、随站保留）与 2 个成人小说书源行；影视站的 canon
+    // 已一个不在。分档表本身不动（见文件头注与
+    // adult_gate_alignment_test 的新口径）。
     final covered = <String>{};
     for (final entry in embeddedTestEntries()) {
       if (adultTierForSiteId(entry.id, adultVideoSiteOrder) != null) {
@@ -187,63 +182,36 @@ void main() {
       }
     }
     covered.addAll(['hgdj', 'hgdj58', 'hgdjv']);
-    expect(covered.length, 334);
-    expect(
-      covered,
-      adultVideoSiteOrder.toSet()
-        ..remove('zy360')
-        ..removeAll(const {
-          // 阅读原生独占 17（核心阅读站，另有同名行的 hysxs 除外）
-          '1000novel', '69story', 'buliang', 'canovel', 'cheniyo',
-          'cjg', 'h528', 'hwg4', 'jywx2', 'lbwen', 'ssxxs', 'yinse',
-          '55comics', 'csmanhua', 'ho5ho', 'modu18', 'hsvoice31',
-          // 直播独占 25（m3u 22 + user_m3u + 平台 2，bnzb 除外）
-          'user_m3u', 'maiyoux', 'xiuguo',
-          'm3u_zhubo', 'm3u_luanlun', 'm3u_huayu', 'm3u_guochan',
-          'm3u_xuesheng', 'm3u_tanhua', 'm3u_riben', 'm3u_oumei',
-          'm3u_heilian', 'm3u_community10', 'm3u_community11',
-          'm3u_wuma', 'm3u_wanghong', 'm3u_xingba', 'm3u_chengtou',
-          'm3u_zhifu', 'm3u_qunjiao', 'm3u_mingxing', 'm3u_zipai',
-          'm3u_avxiongdi', 'm3u_guochanse', 'm3u_riben2',
-        }),
-    );
+    expect(covered.length, 61);
+    expect(covered, {
+      '91crdjai', 'ai2026', 'ai4k', 'aidj', 'aiduanju', 'aihi',
+      'aimove', 'aipornx', 'aisxpc', 'aiwu', 'aiyinhang', 'crdj',
+      'dabaitu_video', 'danai', 'dj69', 'dj91', 'djwo', 'duanjuone',
+      'hddj', 'hduanju', 'heitao', 'heitaoduanju', 'hgai', 'hgaidj',
+      'hgdj', 'hgdj58', 'hgdjapp', 'hgdjv', 'hghub', 'hgtvim',
+      'hongluo', 'hongyan', 'huangdou', 'huangduanju',
+      'huangguomanju', 'huangguotv', 'jinguo', 'jinguo_jg',
+      'jiuseduanju', 'legado_8008_0', 'legado_8010_0',
+      'legado_8114_0', 'legado_8140_0', 'liguo', 'liuguo', 'luguo',
+      'luoliai', 'madou', 'manman', 'mianfeiai', 'ningguo', 'qmdj',
+      'sexaix', 'shaofu', 'taose', 'uudj', 'xandaskday', 'xianxia',
+      'youguo', 'youzidj', 'zwdj',
+    });
   });
 
-  test('影视区可见站表：内嵌行按档位放，门禁开关开/关两态都正常', () {
+  test('影视区可见站表为空：内嵌行已无影视站，门禁两态都不崩', () {
     final wasDisabled = cultivationAdultTierGateDisabledForTesting;
     addTearDown(
       () => cultivationAdultTierGateDisabledForTesting = wasDisabled,
     );
     final entries = embeddedTestEntries();
-    final allIds =
-        unifiedVideoZoneSites(entries).map((site) => site.id).toList();
-    // 开关开（测试期临时关闭）：修为 0 也全可见。
+    expect(unifiedVideoZoneSites(entries), isEmpty);
     cultivationAdultTierGateDisabledForTesting = true;
-    expect(
-      visibleVideoZoneSites(entries, 0).map((s) => s.id).toList(),
-      allIds,
-    );
-    // 开关关：2026-11-29 门槛放低后，修为 0 时第 1 档行已露
-    //（mjv011 是 jar 行、第 1 档），第 2 档起不露。
+    expect(visibleVideoZoneSites(entries, 0), isEmpty);
     cultivationAdultTierGateDisabledForTesting = false;
-    final at0 = visibleVideoZoneSites(entries, 0).map((s) => s.id).toSet();
-    expect(at0.contains('jar:zakatv:ZakaMjv011'), isTrue);
-    expect(at0.contains('seed_missav'), isFalse);
-    expect(at0.contains('seed_abjav'), isFalse);
-    // javverse 2026-11-28 已入表（第 4 档），修为 0 不露出。
-    expect(at0.contains('jar:zakatv:zakajavverse'), isFalse);
-    // 3000 时第 2 档出现（abjav），第 4 档还不出现
-    //（missav 只剩种子行，钉第 4 档）。
-    final at3000 =
-        visibleVideoZoneSites(entries, 3000).map((s) => s.id).toSet();
-    expect(at3000.contains('jar:zakatv:ZakaMjv011'), isTrue);
-    expect(at3000.contains('seed_abjav'), isTrue);
-    expect(at3000.contains('seed_missav'), isFalse);
-    expect(at3000.contains('jar:zakatv:ZakaJavrate'), isFalse);
-    // 15000（第 4 档新门槛）全开。
-    expect(
-      visibleVideoZoneSites(entries, 15000).map((s) => s.id).toList(),
-      allIds,
-    );
+    for (final xp in [0, 3000, 15000]) {
+      expect(visibleVideoZoneSites(entries, xp), isEmpty, reason: 'xp=$xp');
+    }
   });
+
 }

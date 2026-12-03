@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/pages/video_page.dart';
 import 'package:fqapp/services/cultivation.dart';
+import 'package:fqapp/services/drama_sites.dart';
 import 'package:fqapp/services/idj_plugin_store.dart';
 import 'package:fqapp/services/site_library.dart';
 import 'package:fqapp/services/source_registry.dart';
@@ -13,10 +14,16 @@ import 'package:fqapp/widgets/site_grid_dialog.dart';
 
 /// 1127 对照考古定案三修法（2026-11-29）的回归钉：
 /// ①资产直读组表——站点库行缺席时，包内 roster 直读组出的
-/// 内置区与装库成功时同账（xp=0 新基线 138）；
+/// 内置区与装库成功时同账（2026-12-03 影视内置站摘除后，
+/// 影视内置区基线为 0，见下）；
 /// ②syncSqlSites 撤行护栏——盘上库还在、本程装载失败时保留
 /// 存量行；库没了（文件不在）才照旧撤行；
 /// ③失败上屏——装载失败原因进影视弹窗内置区空态文案。
+///
+/// 2026-12-03 用户令摘除内置影视站点：随包名单只剩 255 站
+/// （阅读三区 124＋直播 26＋短剧原生 17＋短剧路由 backing 88），
+/// 名单内 zone=video 的行全部是短剧站（按 isShortDramaSite
+/// 判据路由到短剧区），影视站为 0。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -29,22 +36,33 @@ void main() {
   });
 
   group('资产直读组表', () {
-    test('真 roster 资产解析出 639 站，jar 行资产/类名推导正确', () {
+    test('真 roster 资产解析出 255 站，jar 行资产/类名推导正确', () {
       final text = File(
         'assets/site_library/roster.json',
       ).readAsStringSync();
       final stations = parseBundledRosterStations(text);
-      expect(stations.length, 639);
-      final mjv = stations.firstWhere((s) => s.canonId == 'mjv011');
-      expect(mjv.siteId, 'jar:zakatv:ZakaMjv011');
-      expect(mjv.jarAssetId, 'zakatv');
-      expect(mjv.className, 'ZakaMjv011');
-      final seed = stations.firstWhere((s) => s.canonId == '91sanji');
-      expect(seed.siteId, 'seed_91sanji');
-      expect(seed.isAdult, isTrue);
+      expect(stations.length, 255);
+      final tingshu = stations.firstWhere((s) => s.canonId == 'go_tingshu');
+      expect(tingshu.siteId, 'jar:zakatv:go_tingshu');
+      expect(tingshu.jarAssetId, 'zakatv');
+      expect(tingshu.className, 'go_tingshu');
+      final seed = stations.firstWhere((s) => s.canonId == 'yaguo');
+      expect(seed.siteId, 'seed_yaguo');
+      expect(seed.isAdult, isFalse);
+      // 影视内置站已摘净：名单里 zone=video 的行必须全部是
+      // 短剧站（短剧区 backing），不许有影视站残留。
+      for (final s in stations) {
+        if (s.zone == 'video') {
+          expect(
+            isShortDramaSite(s.canonId, s.name),
+            isTrue,
+            reason: '${s.siteId} 是影视站残留',
+          );
+        }
+      }
     });
 
-    test('直读组表 xp=0 内置区 = 138（与装库成功同账）', () {
+    test('直读组表 xp=0 影视内置区 = 0（影视内置站已摘除）', () {
       final text = File(
         'assets/site_library/roster.json',
       ).readAsStringSync();
@@ -54,7 +72,7 @@ void main() {
       final builtin = zoned
           .where((e) => e.zone == SiteGridZone.builtin)
           .length;
-      expect(builtin, 138);
+      expect(builtin, 0);
     });
   });
 
