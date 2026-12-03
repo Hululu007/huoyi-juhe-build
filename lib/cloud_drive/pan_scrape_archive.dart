@@ -39,6 +39,9 @@ const panScrapeCategories = [
   PanScrapeCategory('domestic_adult', '国产成人'),
   PanScrapeCategory('western', '欧美'),
   PanScrapeCategory('amateur', '素人'),
+  // 自拍（S6 新增，对齐火蚁分类名单 13 类）：zipai 型落此
+  // 类。此前名单只有 12 类、自拍无处可落。
+  PanScrapeCategory('zipai', '自拍'),
   PanScrapeCategory('unidentified', '未识别'),
 ];
 
@@ -80,6 +83,10 @@ String panClassify(PanScrapeIdentity identity, PanScrapedMeta? meta) {
       return 'domestic_adult';
     case PanScrapeKind.cid:
       return 'amateur';
+    case PanScrapeKind.amateur:
+      return 'amateur';
+    case PanScrapeKind.zipai:
+      return 'zipai';
     case PanScrapeKind.coded:
       if (meta.fieldSources.values.contains('theporndb') ||
           meta.sourceSite == 'theporndb') {

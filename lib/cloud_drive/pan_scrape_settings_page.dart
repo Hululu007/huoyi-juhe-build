@@ -56,6 +56,8 @@ class _PanScrapeSettingsPageState extends State<PanScrapeSettingsPage> {
     'uncensored': '无码链',
     'fc2': 'FC2 链',
     'cid': '连写 cid 链',
+    'amateur': '素人链',
+    'zipai': '自拍链',
     'film': '普通影视链',
     'domestic': '国产成人链',
   };
@@ -161,6 +163,15 @@ class _PanScrapeSettingsPageState extends State<PanScrapeSettingsPage> {
               value: _settings.adultChainEnabled,
               onChanged: (v) =>
                   _apply(_settings.copyWith(adultChainEnabled: v ?? true)),
+            ),
+            CheckboxListTile(
+              key: const ValueKey('pan-setting-guochan'),
+              title: const Text('国产成人链'),
+              subtitle: const Text('只关国产条目（与成人链任一关，国产都不刮）'),
+              value: _settings.guochanChainEnabled,
+              onChanged: (v) => _apply(
+                _settings.copyWith(guochanChainEnabled: v ?? true),
+              ),
             ),
             CheckboxListTile(
               key: const ValueKey('pan-setting-archive-view'),
