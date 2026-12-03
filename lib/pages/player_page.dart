@@ -58,6 +58,7 @@ import '../services/player_menu_preferences.dart';
 import '../services/player_sleep_timer.dart';
 import '../services/drama_mute_preferences.dart';
 import '../services/hls_ad_filter.dart';
+import '../services/fixad_m3u8.dart';
 import '../services/danmaku_xml.dart';
 import '../services/player_style_config.dart';
 import '../services/quality_memory.dart';
@@ -517,6 +518,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     unawaited(_loadDanmakuPreference());
     unawaited(_loadDanmakuSettings());
     unawaited(_loadPlaybackControlPreferences());
+    // FIXAD 开关值预热：菜单构建读的是同步通知值，进页先加载
+    // 一次落盘值，避免上次会话开着而菜单首开显示为关。
+    unawaited(FixAdPreference.load());
     // 进度心跳每秒喂一次调度器：进预取区间补拉下一批、落未覆盖处补数。
     // 不挂在 200ms 进度流上，也不逐帧（上批逐帧滚动只属于渲染层）。
     _danmakuProgressTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -2906,6 +2910,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       adBlockEnabled: AdBlockPreference.enabledListenable.value,
       onAdBlockChanged: (value) =>
           unawaited(AdBlockPreference.setEnabled(value)),
+      // 智能去广告（FIXAD）：与 DS 三点面板同口径——写同一 Pref，
+      // 在播切换保进度重载，当前集按新开关值重新走取源收口（开→
+      // 包 /fixad 清洗，关→直链原样）。与上方「去广告」（B1 代理
+      // 内过滤）两套机制、互不影响。
+      fixAdEnabled: FixAdPreference.enabledListenable.value,
+      onFixAdChanged: (value) {
+        unawaited(FixAdPreference.setEnabled(value));
+        unawaited(_loadVideo(refresh: true));
+      },
       fallbackMode: _fallback.mode,
       onFallbackModeChanged: (mode) {
         setState(() => _fallback.mode = mode);

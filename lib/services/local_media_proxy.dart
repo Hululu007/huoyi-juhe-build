@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
+import 'fixad_m3u8.dart';
 import 'hls_ad_filter.dart';
 import 'local_proxy_preferences.dart';
 import 'shell_proxy_url.dart';
@@ -844,6 +845,17 @@ class LocalMediaProxy {
         await _handleProxy(request);
         return;
       }
+      if (segments.first == 'fixad') {
+        // m3u8 智能去广告（FIXAD）：算法清洗清单，失败一律 302 到
+        // 本代理 /r/ 会话透传——去广告永不阻断播放。透传地址经
+        // _fixadPassthroughUrl 现场建会话（不走 register 的 HLS
+        // 探测：降级路径不容多等一轮上游往返）。
+        await FixAdService.instance.handle(
+          request,
+          passthroughUrlFor: _fixadPassthroughUrl,
+        );
+        return;
+      }
       if (segments.length < 2) {
         request.response
           ..statusCode = HttpStatus.notFound
@@ -1064,6 +1076,21 @@ class LocalMediaProxy {
         await request.response.close();
       } catch (_) {}
     }
+  }
+
+  /// FIXAD 降级透传的会话地址：与 register 同款建会话（200 条
+  /// 上限淘汰），但不做 HLS 探测——目标已由 /fixad 判定为 m3u8，
+  /// 后缀直接钉 .m3u8 让播放器按 HLS 认流。服务未起回 null（本
+  /// 请求能进来说明服务在听，理论不可达，兜底）。
+  String? _fixadPassthroughUrl(String url, Map<String, String> headers) {
+    if (_server == null) return null;
+    final token = _randomToken();
+    _sessions[token] = _ProxySession(Map<String, String>.from(headers));
+    _order.add(token);
+    while (_order.length > 200) {
+      _sessions.remove(_order.removeAt(0));
+    }
+    return _proxyUrl(token, url, detectedSuffix: '.m3u8');
   }
 
   String _randomToken() {

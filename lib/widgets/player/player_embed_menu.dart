@@ -48,6 +48,8 @@ class PlayerEmbedPageActions {
     required this.onMutedDefaultChanged,
     required this.adBlockEnabled,
     required this.onAdBlockChanged,
+    this.fixAdEnabled = false,
+    this.onFixAdChanged,
     required this.fallbackMode,
     required this.onFallbackModeChanged,
     required this.layoutMode,
@@ -115,6 +117,13 @@ class PlayerEmbedPageActions {
   final ValueChanged<bool> onMutedDefaultChanged;
   final bool adBlockEnabled;
   final ValueChanged<bool> onAdBlockChanged;
+
+  /// 智能去广告（FIXAD，m3u8 清单级清洗）。回调为空 = 当前形态
+  /// 不摆这一行（与 pipAutoEnter/kernel 同口径：只有接线的宿主
+  /// ——EXO 全屏播放页——摆）。与上方「去广告」（代理内指纹过滤，
+  /// B1）是两套独立机制、两个开关，互不影响。
+  final bool fixAdEnabled;
+  final ValueChanged<bool>? onFixAdChanged;
   final PlaybackFallbackMode fallbackMode;
   final ValueChanged<PlaybackFallbackMode> onFallbackModeChanged;
   final PlayerLayoutMode layoutMode;
@@ -338,6 +347,7 @@ class _PlayerEmbedMenuBodyState extends State<PlayerEmbedMenuBody> {
   late PlayerRenderMode? _renderMode = widget.pageActions.renderMode;
   late bool _mutedDefault = widget.pageActions.mutedDefault;
   late bool _adBlock = widget.pageActions.adBlockEnabled;
+  late bool _fixAd = widget.pageActions.fixAdEnabled;
   late bool? _danmakuEnabled = widget.danmakuEnabled;
   late VideoDecoderPreference _decoder = widget.pageActions.decoder;
   late PlaybackFallbackMode _fallbackMode = widget.pageActions.fallbackMode;
@@ -654,6 +664,17 @@ class _PlayerEmbedMenuBodyState extends State<PlayerEmbedMenuBody> {
             _actions.onAdBlockChanged(value);
           },
         ),
+        if (_actions.onFixAdChanged != null)
+          _switchRow(
+            key: const ValueKey('embed-menu-fixad'),
+            icon: Icons.auto_fix_high_outlined,
+            label: '智能去广告',
+            value: _fixAd,
+            onChanged: (value) {
+              setState(() => _fixAd = value);
+              _actions.onFixAdChanged!(value);
+            },
+          ),
         _switchRow(
           key: const ValueKey('embed-menu-background-play'),
           icon: Icons.picture_in_picture_alt_outlined,

@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../models/media_item.dart';
 import 'api_client.dart';
 import 'drama_playback.dart';
+import 'fixad_m3u8.dart';
 import 'player_tracks.dart';
 
 class EpisodeVariant {
@@ -237,6 +238,11 @@ class EpisodeSourceCache {
   final Duration Function() _now;
   final _ready = <String, _SourceEntry>{};
   final _pending = <String, _SourceEntry>{};
+
+  /// 已交付源的留底（与 _ready 同生命周期）：播放页失败路径调
+  /// [invalidate] 时，FIXAD 终端兜底要凭它反查被包裹源的原始
+  /// 地址（见 [FixAdService.noteInvalidated]）。
+  final _delivered = <String, EpisodeSource>{};
   Set<String>? _retained;
   Future<void>? _prefetching;
   bool _disposed = false;
@@ -247,6 +253,7 @@ class EpisodeSourceCache {
   void retainOnly(Set<String> ids) {
     _retained = Set.of(ids);
     _ready.removeWhere((id, _) => !ids.contains(id));
+    _delivered.removeWhere((id, _) => !ids.contains(id));
   }
 
   EpisodeSourceRequest request(Chapter chapter, {bool refresh = false}) =>
@@ -282,24 +289,35 @@ class EpisodeSourceCache {
     }
     final entry = _SourceEntry(_now(), prefetch);
     _pending[id] = entry;
-    entry.future = Future.sync(() => _loader(chapter)).then(
-      (source) {
-        if (!_disposed && identical(_pending[id], entry)) {
-          _pending.remove(id);
-          if (_fresh(entry) && (_retained?.contains(id) ?? true)) {
-            _ready[id] = entry;
-            while (_ready.length > capacity) {
-              _ready.remove(_ready.keys.first);
+    // 取源出口统一收口（FIXAD 智能去广告）：全部播放面（EXO/MPV/
+    // MDK/内嵌）共经本缓存，loader 产出的源在此一处过
+    // FixAdService.applyToSource——开关关/守卫不命中时原样同一
+    // 实例返回，开启且命中时包成本机 /fixad 地址。下载链不经
+    // 本缓存，不受影响。applyToSource 全程吞错回原源，不改错误
+    // 传播：loader 的错误仍按下方 onError 原样上抛。
+    entry.future = Future.sync(() => _loader(chapter))
+        .then((raw) => FixAdService.instance.applyToSource(raw))
+        .then(
+          (source) {
+            if (!_disposed && identical(_pending[id], entry)) {
+              _pending.remove(id);
+              if (_fresh(entry) && (_retained?.contains(id) ?? true)) {
+                _ready[id] = entry;
+                _delivered[id] = source;
+                while (_ready.length > capacity) {
+                  final evicted = _ready.keys.first;
+                  _ready.remove(evicted);
+                  if (evicted != id) _delivered.remove(evicted);
+                }
+              }
             }
-          }
-        }
-        return source;
-      },
-      onError: (Object error, StackTrace stack) {
-        if (identical(_pending[id], entry)) _pending.remove(id);
-        Error.throwWithStackTrace(error, stack);
-      },
-    );
+            return source;
+          },
+          onError: (Object error, StackTrace stack) {
+            if (identical(_pending[id], entry)) _pending.remove(id);
+            Error.throwWithStackTrace(error, stack);
+          },
+        );
     return EpisodeSourceRequest(entry.future, EpisodeSourceOrigin.network);
   }
 
@@ -325,6 +343,11 @@ class EpisodeSourceCache {
   bool _fresh(_SourceEntry entry) => _now() - entry.started < timeToLive;
 
   void invalidate(String id) {
+    // FIXAD 终端兜底（三级降级之三）：播放页的失败路径都经这里
+    // 逐出坏源——被逐出的若是 /fixad 包裹源，其原始地址记一次
+    // 性免包裹，紧随的 refresh 重取将直连原地址（带广告原片），
+    // 与 DS 的 rawUrl 直连自愈同义。非包裹源回告为空操作。
+    FixAdService.instance.noteInvalidated(_delivered.remove(id));
     _ready.remove(id);
     // A late result from this request cannot replace a refreshed entry.
     _pending.remove(id);
@@ -334,6 +357,7 @@ class EpisodeSourceCache {
     _disposed = true;
     _ready.clear();
     _pending.clear();
+    _delivered.clear();
     _retained = null;
   }
 }
