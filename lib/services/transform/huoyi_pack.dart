@@ -16,7 +16,11 @@ final TransformPackManifest huoyiPackManifest = TransformPackManifest(
     // 火蚁芯是 Go 编的 FFI 芯（native/core，MoyiRequest/MoyiFree
     // 单入口 JSON 协议），没有 FRB 内容指纹——靠符号＋握手对号。
     requiredSymbols: ['MoyiRequest', 'MoyiFree'],
-    handshakeAction: 'app_build',
+    // 握手动作＝coreInfo：芯侧唯一免引擎初始化就能问构建信息的
+    // 动作（Go app_build.go 的 coreInfoData，S1 记的「app_build
+    // 动态验」）；S2 实证芯侧并无 app_build 这个动作名，清单按
+    // 线上真名改正（火蚁宿主 core_bridge.dart 的 coreInfo() 同口径）。
+    handshakeAction: 'coreInfo',
   ),
   ui: const TransformUiSpec(
     // 火蚁界面全套：Win7/XP 桌面式首页＋霓虹主题（tree_104 的

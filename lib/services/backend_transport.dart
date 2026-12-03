@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 import '../src/rust/api.dart' as rust;
 import '../src/rust/core_interface.dart';
@@ -13,6 +14,7 @@ import 'app_log.dart';
 import 'core_library_manager.dart';
 import 'desktop_media.dart';
 import 'secure_key_provider.dart';
+import 'transform/moyi_core_client.dart';
 
 /// One backend response.
 ///
@@ -300,7 +302,15 @@ class RustBackendTransport implements BackendTransport {
     // process before anything initializes: every api.dart call dispatches
     // on CoreInterface.active, and the two bindings' dispatch numbering
     // differs, so they must never be mixed within one core.
-    CoreInterface.active = coreLibrary.startupInterfaceKind;
+    final startupKind = coreLibrary.startupInterfaceKind;
+    // A journal-selected Moyi core is not an FRB library: the FRB
+    // surface stays on the bundled binding for the whole process, and
+    // the Moyi core is brought up through its own transport after the
+    // binding is live (see _bringUpMoyiCore). Only FRB surfaces are
+    // ever written into CoreInterface.active.
+    CoreInterface.active = startupKind == CoreInterfaceKind.moyi
+        ? CoreInterfaceKind.bundled
+        : startupKind;
     if (Platform.isIOS) {
       // iOS links the bundled core statically and cannot import one, so
       // the bundled binding is always the live surface there.
@@ -318,6 +328,9 @@ class RustBackendTransport implements BackendTransport {
     } else {
       await _initActiveBinding(null);
     }
+    if (startupKind == CoreInterfaceKind.moyi) {
+      await _bringUpMoyiCore(coreLibrary);
+    }
     try {
       await coreLibrary.recordVersion(await rust.version());
     } catch (_) {
@@ -334,6 +347,35 @@ class RustBackendTransport implements BackendTransport {
       CoreInterface.usesUpstream
       ? UpstreamRustLib.init(externalLibrary: externalLibrary)
       : RustLib.init(externalLibrary: externalLibrary);
+
+  /// Brings up a journal-selected Moyi core through its own transport
+  /// once the bundled FRB binding is live: the initialize handshake
+  /// runs against the app support directory and the live client is
+  /// registered on [MoyiCoreClient.live] for the transform gateway.
+  /// A Moyi core that fails its handshake is rolled back in the core
+  /// journal (the bundled FRB runtime already running in this process
+  /// is untouched), so a bad Moyi import cannot brick the launch
+  /// either; the journal's recovery notice surfaces the fallback.
+  static Future<void> _bringUpMoyiCore(CoreLibraryManager coreLibrary) async {
+    final path = coreLibrary.activeImportedPath;
+    if (path == null) return;
+    try {
+      final support = await getApplicationSupportDirectory();
+      final client = MoyiCoreClient(path: path);
+      final session = await client.initialize(directory: support.path);
+      MoyiCoreClient.live = client;
+      AppLog.i('backend', '火蚁芯已就绪（构建 ${session.coreBuild}）');
+    } catch (error, stack) {
+      AppLog.e(
+        'backend',
+        '火蚁芯初始化失败，已回退内置核心',
+        error: error,
+        stack: stack,
+      );
+      MoyiCoreClient.live = null;
+      await coreLibrary.rollBackImportedCore();
+    }
+  }
 
   /// The loader [ensureRuntime] runs on first use; production always uses
   /// [_defaultRuntimeInit]. A seam rather than a direct call, so the retry

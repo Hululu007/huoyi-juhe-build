@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fqapp/services/core_library_manager.dart';
 import 'package:fqapp/services/transform/core_contract.dart';
 import 'package:fqapp/services/transform/core_gateway.dart';
 import 'package:fqapp/services/transform/huoyi_pack.dart';
@@ -195,8 +196,10 @@ void main() {
   });
 
   test('本地网关：真暂存一颗夹具芯并能清', () async {
+    // S2 起网关不再自建暂存区：暂存＝入核心账本受管目录，构造改
+    // 注入账本实例（账本的支持目录指到本测试的临时根）。
     final local = LocalTransformCoreGateway(
-      supportDirectory: () async => root,
+      manager: CoreLibraryManager(supportDirectory: () async => root),
     );
     final staged = await local.stageKernel(
       File('test/transform/fixtures/libmoyi_fixture.so'),

@@ -29,9 +29,11 @@ class TransformCoreException implements Exception {
 }
 
 /// 本批在案的 FRB 指纹登记（与导入核心批 B 的注册表同源同值）：
-/// 107169241＝本树自研芯。B 的注册表另含上游 -284957787（上游绑定
-/// 在 B 的分支上），叠栈时两表合一、以 B 的 knownCoreInterfaces
-/// 为准；本表只供变身包在未叠栈状态下独立对拍，不另立账本。
+/// 107169241＝本树自研芯。**S2 起网关的对拍门已全量改走 B 的
+/// knownCoreInterfaces（经 CoreLibraryManager.checkCoreContract /
+/// checkMoyiCoreContract），本表与 [CoreContractInspector] 只保留
+/// 给夹具级探针测试做独立对拍，不再是任何生产路径的判定依据**，
+/// 不另立账本。
 const Map<int, String> knownFrbCoreAttributions = {107169241: '自研（主）'};
 
 /// 动态库探针接缝：生产实现走 dart:ffi 真开库查符号，单测可注入
@@ -89,8 +91,10 @@ class _FfiProbedLibrary implements ProbedLibrary {
 /// - FRB 芯：必须导出 FRB 双符号，指纹必须与清单声明一致且在
 ///   已知登记内——三样缺一即拒（与 B 的四关口径一致）。
 /// - 火蚁 FFI 芯：没有 FRB 指纹可对，靠清单声明的必需符号齐全
-///   对号；符号齐只是「协议种对上」，握手动作的动态实拉是
-///   arm64 动态项、列未验待真机（本机探针只到符号层）。
+///   对号；符号齐只是「协议种对上」——动态握手在账本的
+///   checkMoyiCoreContract 里做（S2 已落，本机夹具与宿主架构
+///   真芯都实拉过；arm64 真芯动态仍列未验待真机）。生产对拍走
+///   网关→账本，本类只供夹具级探针测试。
 class CoreContractInspector {
   CoreContractInspector({LibraryProbe? probe}) : _probe = probe ?? const FfiLibraryProbe();
 
