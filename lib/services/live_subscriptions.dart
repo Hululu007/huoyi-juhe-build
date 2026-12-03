@@ -371,6 +371,73 @@ class LiveSubscriptionStore extends ChangeNotifier {
     return sub;
   }
 
+  /// 按地址直建 url 订阅（DS 直播配置包 DS-2 用）：名称 / epg 由
+  /// 配置包给定，[content] 是装时顺手拉到的内容快照（拉不到传空，
+  /// 订阅照样建、频道靠后续刷新补）。同地址已有订阅时原地更新
+  /// （名称/epg/快照/计数），不重复建——市场重装即更新。
+  /// 内容快照解析不出频道不抛错：计数记 0，订阅本体有效。
+  Future<LiveSubscription> addUrlSubscription({
+    required String name,
+    required String url,
+    String epg = '',
+    String content = '',
+  }) async {
+    await load();
+    final trimmedUrl = url.trim();
+    final displayName = name.trim().isEmpty ? '未命名订阅' : name.trim();
+    var channelCount = 0;
+    var groupCount = 0;
+    var resolvedEpg = epg.trim();
+    if (content.trim().isNotEmpty) {
+      try {
+        final report = parseLivePlaylist(content, sourceId: 'm3u:probe');
+        channelCount = report.channels.length;
+        groupCount = report.channels.map((c) => c.group).toSet().length;
+        if (resolvedEpg.isEmpty) resolvedEpg = report.epg;
+      } catch (_) {
+        // 快照不可解析：计数留 0，订阅照常落，刷新时会重拉。
+      }
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existingIndex = _items.indexWhere((sub) => sub.url == trimmedUrl);
+    if (existingIndex >= 0) {
+      final old = _items[existingIndex];
+      // 这次没拉到快照时保留旧快照与计数，不拿空的覆盖好的。
+      final keepOldSnapshot = content.trim().isEmpty && old.content.isNotEmpty;
+      final updated = old.copyWith(
+        name: displayName,
+        content: keepOldSnapshot ? old.content : content,
+        epg: resolvedEpg.isEmpty ? old.epg : resolvedEpg,
+        channelCount: keepOldSnapshot ? old.channelCount : channelCount,
+        groupCount: keepOldSnapshot ? old.groupCount : groupCount,
+        updatedAtMs: now,
+        legacyChannels: const [],
+      );
+      _items = [
+        for (var i = 0; i < _items.length; i++)
+          i == existingIndex ? updated : _items[i],
+      ];
+      await _persist();
+      notifyListeners();
+      return updated;
+    }
+    final sub = LiveSubscription(
+      id: _newId(),
+      name: displayName,
+      kind: LiveSubscription.kindUrl,
+      url: trimmedUrl,
+      content: content,
+      epg: resolvedEpg,
+      channelCount: channelCount,
+      groupCount: groupCount,
+      updatedAtMs: now,
+    );
+    _items = [..._items, sub];
+    await _persist();
+    notifyListeners();
+    return sub;
+  }
+
   /// 远程订阅刷新：重拉地址、重解析、原地更新快照（魔蚁口径：
   /// 远程源刷新重拉，本地快照源不走这里）。拉取或解析失败抛错，
   /// 旧快照保留不动。

@@ -7,9 +7,13 @@
 /// 判定只依据条目的格式/归属字段 + 本应用的真实支持矩阵（以
 /// PluginMarketStore.install 的实际分发代码为准，不看 STATUS
 /// 自述）：
-/// - 带 `type` 字段的是鸿蒙（DS）原生条目（import/apk/server/
-///   source/live 五种形态，zip/apk/json 包）：本应用没有 DS 插件
-///   运行时，一律红点，原因按形态给。
+/// - 带 `type` 字段的是鸿蒙（DS）原生条目。2026-12-03 DS 插件支持
+///   第一批（DS-1/2/3）落地后按形态分：真·独立 APK（apk/app，
+///   走系统安装器）、直播配置 JSON（live/app，落本树直播订阅）、
+///   游戏资源包（source 中 nes-games/j2me-games 两条，解压落
+///   dsplayer 游戏目录）为绿点；其余 DS 形态（引擎/服务/运行时/
+///   源码库包）本应用没有对应运行时，红点，原因按形态给；
+///   platforms 只有 win32 的一律红点（平台原因优先）。
 /// - FXPK 包（format=fxp1 / .exe）：形态看 pluginId 的结构段
 ///   （一站一包口径 `com.fanren.plugin.<形态>.<canon>`，见
 ///   fxp_package.dart）。市场安装只落 pyImport 站行——py 包绿点；
@@ -42,24 +46,68 @@ String fxpKindOfPluginId(String pluginId) {
   return segments[anchor + 1].trim();
 }
 
+/// DS 游戏资源包（source 形态中逐条圈定的两条，DS-3）：包内
+/// source.json 的 target=dsplayer、dirs=["game"]，载荷是纯 ROM/
+/// jar 数据，解压落共享目录 dsplayer/game/ 即有消费端（模拟器）。
+/// 同为 source 的源码/库包（demo-sources 等）不在此列，不许按
+/// type 一刀放行。
+const Set<String> kDsGamePackIds = {'nes-games', 'j2me-games'};
+
 /// 条目兼容判定（纯函数）：入参是条目的格式/归属字段（见
-/// MarketPluginEntry），不读条目名、不维护名单。
+/// MarketPluginEntry），不读条目名、不维护名单（DS-3 的两条游戏
+/// 包按 pluginId 逐条圈定，是施工书定版的例外）。
 MarketCompatVerdict classifyMarketCompat({
   required String format,
   required String url,
   required String pluginId,
   required String entryType,
+  String category = '',
+  List<String> platforms = const [],
 }) {
-  // 鸿蒙（DS）原生条目：带 type 字段，本应用没有 DS 插件运行时。
+  // 鸿蒙（DS）原生条目：带 type 字段，按形态 + 本应用的实际
+  // 安装分发分绿/红（分发实现见 PluginMarketStore 的 DS 分支）。
   if (entryType.isNotEmpty) {
-    return MarketCompatVerdict.unsupported(switch (entryType) {
-      'import' => '这是鸿蒙的运行时组件，鸿蒙影视没有对应的插件运行时',
-      'apk' => '这是鸿蒙的 APK 插件，鸿蒙影视不支持这种插件形态',
-      'server' => '这是鸿蒙的服务插件，鸿蒙影视没有对应的服务宿主',
-      'source' => '这是鸿蒙的源包，鸿蒙影视没有对应的加载入口',
-      'live' => '这是鸿蒙的直播插件，鸿蒙影视没有对应的插件运行时',
-      _ => '这是鸿蒙的插件，鸿蒙影视装不了',
-    });
+    // 平台先行：只给 Windows 的包安卓上没有任何装法。
+    if (platforms.isNotEmpty && !platforms.contains('android')) {
+      return const MarketCompatVerdict.unsupported(
+          '这是 Windows 专用的插件，安卓上装不了');
+    }
+    return switch (entryType) {
+      // 真·独立 APK：与 DS 无进程耦合，市场点装走系统安装器。
+      'apk' when category == 'app' =>
+        const MarketCompatVerdict.universal(),
+      // py-legacy 是 DS 侧自述的回滚备用档（不在市场展示口径）：
+      // 本应用 Python 引擎已内置，这个包用不上。
+      'apk' when pluginId == 'py-legacy' =>
+        const MarketCompatVerdict.unsupported(
+            '这是鸿蒙旧版 Python 引擎的回滚备用包，鸿蒙影视的 Python 引擎已内置，用不上'),
+      'apk' => const MarketCompatVerdict.unsupported(
+          '这是鸿蒙的引擎插件包，要装进鸿蒙本体才有用，鸿蒙影视用不了'),
+      // 直播配置 JSON：落本树直播订阅，装完直播区可见。
+      'live' when category == 'app' =>
+        const MarketCompatVerdict.universal(),
+      'live' => const MarketCompatVerdict.unsupported(
+          '这是鸿蒙的直播插件，鸿蒙影视没有对应的插件运行时'),
+      // 游戏资源包逐条圈定翻绿；源码/库包逐条给实情原因。
+      'source' when kDsGamePackIds.contains(pluginId) =>
+        const MarketCompatVerdict.universal(),
+      'source' when pluginId == 'demo-sources' =>
+        const MarketCompatVerdict.unsupported(
+            '整包装不了：包里的 JS/Web 源本版没有对应引擎；其中的 Python 源（阿B听书）可拆包后在「源管理 → 导入 Python」里逐个添加'),
+      'source' when pluginId == 'web-rules' =>
+        const MarketCompatVerdict.unsupported(
+            '这是鸿蒙的 Web 源包，鸿蒙影视没有 Web 源桥，装不了'),
+      'source' when pluginId == 'catlib' =>
+        const MarketCompatVerdict.unsupported(
+            '这是鸿蒙 JS 引擎的库包，鸿蒙影视的 JS 引擎没有这套库协议，装不了'),
+      'source' => const MarketCompatVerdict.unsupported(
+          '这是鸿蒙的源包，鸿蒙影视没有对应的加载入口'),
+      'import' => const MarketCompatVerdict.unsupported(
+          '这是鸿蒙的运行时组件，鸿蒙影视没有对应的插件运行时'),
+      'server' => const MarketCompatVerdict.unsupported(
+          '这是鸿蒙的服务插件，鸿蒙影视没有对应的服务宿主'),
+      _ => const MarketCompatVerdict.unsupported('这是鸿蒙的插件，鸿蒙影视装不了'),
+    };
   }
   final isFxp = format == 'fxp1' || url.endsWith('.exe');
   if (!isFxp) {

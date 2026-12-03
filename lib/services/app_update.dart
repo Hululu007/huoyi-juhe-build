@@ -258,6 +258,32 @@ class AppUpdateBridge {
       return false;
     }
   }
+
+  /// 读一个本地 .apk 文件的包归档信息（包名/版本名/版本号）：
+  /// 读文件不受安卓包可见性限制，市场装 DS 独立应用时用它核对
+  /// 包身份。读不出（文件不是 apk、桥缺失）回 null，不抛错。
+  Future<({String packageName, String versionName, int versionCode})?>
+  apkInfo(String path) async {
+    try {
+      final info = await _channel.invokeMapMethod<String, dynamic>(
+        'apkInfo',
+        {'path': path},
+      );
+      if (info == null) return null;
+      final packageName = info['packageName']?.toString() ?? '';
+      if (packageName.isEmpty) return null;
+      final code = info['versionCode'];
+      return (
+        packageName: packageName,
+        versionName: info['versionName']?.toString() ?? '',
+        versionCode: code is int
+            ? code
+            : int.tryParse('${code ?? ''}') ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// 断点续传的决策（纯函数，供测试锁住）：已有字节数与响应状态

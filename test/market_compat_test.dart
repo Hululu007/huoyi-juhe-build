@@ -91,8 +91,8 @@ void main() {
     });
   });
 
-  group('鸿蒙（DS）原生条目一律红点', () {
-    test('import 运行时组件', () {
+  group('鸿蒙（DS）原生条目按形态分（DS-1/2/3 落地后）', () {
+    test('import 运行时组件红点', () {
       final entry = byDsType('import');
       expect(entry.pluginId, 'mediaProxy');
       expect(entry.marketCompat.universal, isFalse);
@@ -100,46 +100,99 @@ void main() {
       expect(entry.unsupportedReason, contains('运行时'));
     });
 
-    test('apk 插件', () {
+    test('apk 引擎插件包（env）红点', () {
       final entry = byDsType('apk');
+      expect(entry.pluginId, 'py');
+      expect(entry.category, 'env');
       expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('APK 插件'));
+      expect(entry.unsupportedReason, contains('引擎插件包'));
     });
 
-    test('server 服务插件', () {
+    test('apk 独立应用（app）12 条全绿点（DS-1）', () {
+      final apps = entries.where(
+        (e) => e.entryType == 'apk' && e.category == 'app',
+      );
+      expect(apps.length, 12);
+      expect(apps.every((e) => e.marketCompat.universal), isTrue);
+      expect(apps.every((e) => e.unsupportedReason.isEmpty), isTrue);
+      expect(byId('aigw').marketCompat.universal, isTrue);
+      expect(byId('lemuroid').marketCompat.universal, isTrue);
+    });
+
+    test('py-legacy 回滚备用包红点，原因写明用不上', () {
+      final entry = byId('py-legacy');
+      expect(entry.marketCompat.universal, isFalse);
+      expect(entry.unsupportedReason, contains('回滚备用'));
+    });
+
+    test('server 服务插件红点', () {
       final entry = byDsType('server');
       expect(entry.marketCompat.universal, isFalse);
       expect(entry.unsupportedReason, contains('服务插件'));
     });
 
-    test('source 源包', () {
+    test('source 演示源包红点，原因指路包内 Python 源（DS-4a）', () {
       final entry = byDsType('source');
       expect(entry.pluginId, 'demo-sources');
       expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('源包'));
+      expect(entry.unsupportedReason, contains('阿B听书'));
+      expect(entry.unsupportedReason, contains('导入 Python'));
     });
 
-    test('live 直播插件', () {
+    test('source 游戏资源包两条绿点（DS-3），同形态不误放', () {
+      expect(byId('nes-games').marketCompat.universal, isTrue);
+      expect(byId('j2me-games').marketCompat.universal, isTrue);
+      expect(byId('web-rules').marketCompat.universal, isFalse);
+      expect(byId('web-rules').unsupportedReason, contains('Web 源桥'));
+      expect(byId('catlib').marketCompat.universal, isFalse);
+      expect(byId('catlib').unsupportedReason, contains('库包'));
+    });
+
+    test('live 直播配置绿点（DS-2）', () {
       final entry = byDsType('live');
       expect(entry.pluginId, 'iptv-ccsh');
+      expect(entry.marketCompat.universal, isTrue);
+      expect(entry.unsupportedReason, isEmpty);
+    });
+
+    test('win32 独占条目红点给平台原因（先于形态）', () {
+      final entry = byId('mediaProxy-win');
+      expect(entry.platforms, ['win32']);
       expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('鸿蒙'));
+      expect(entry.unsupportedReason, '这是 Windows 专用的插件，安卓上装不了');
+    });
+
+    test('DS 条目 md5/platforms/pkg 字段已读入', () {
+      final aigw = byId('aigw');
+      expect(aigw.md5, 'c114127a9c0798fcf313e739f238a5e4');
+      expect(aigw.pkg, 'dev.aigw.app');
+      expect(aigw.platforms, ['android']);
+      final iptv = byId('iptv-ccsh');
+      expect(iptv.md5, '3d94c518d4797b07bfcb362d17dfe072');
+      expect(iptv.platforms, ['android', 'win32']);
     });
   });
 
   group('全索引聚合口径', () {
-    test('绿点恰为全部 py 站点包，其余全红且原因非空', () {
+    test('绿点 = py 站点包 57 + DS 已支持 15，其余全红且原因非空', () {
       final universal = entries.where((e) => e.marketCompat.universal);
       final unsupported = entries.where((e) => !e.marketCompat.universal);
-      // 索引样本：fxp1 的 py 包 57 个是唯一绿点（裸 idj 条目样本里
-      // 没有）；红点 = jar 51 + live 29 + module 2 + hiker 1 +
-      // idj 1 + DS 原生 59 = 143。
-      expect(universal.length, 57);
+      // DS 已支持 15 = apk/app 12（DS-1）+ live/app 1（DS-2）+
+      // source 游戏包 2（DS-3）；红点 = 200 - 72 = 128。
+      expect(universal.length, 72);
       expect(
-        universal.every((e) => fxpKindOfPluginId(e.pluginId) == 'py'),
-        isTrue,
+        universal.where((e) => fxpKindOfPluginId(e.pluginId) == 'py').length,
+        57,
       );
-      expect(unsupported.length, entries.length - 57);
+      expect(
+        universal.where((e) => e.entryType.isNotEmpty).map((e) => e.pluginId),
+        containsAll(<String>{
+          'bundle', 'idmplus', 'mtmanager', 'aigw', 'raccoon', 'zhipu-gw',
+          'docker-vm', 'j2me-loader', 'nostalgia-nes', 'nesemu-cn', 'jl-mod',
+          'lemuroid', 'iptv-ccsh', 'nes-games', 'j2me-games',
+        }),
+      );
+      expect(unsupported.length, entries.length - 72);
       expect(unsupported.every((e) => e.unsupportedReason.isNotEmpty), isTrue);
       expect(universal.every((e) => e.unsupportedReason.isEmpty), isTrue);
     });
@@ -162,6 +215,40 @@ void main() {
       expect(fxpKindOfPluginId('com.fanren.plugin.jar.wuyetv'), 'jar');
       expect(fxpKindOfPluginId('mediaProxy'), isEmpty);
       expect(fxpKindOfPluginId('com.fanren.plugin.'), isEmpty);
+    });
+
+    test('DS apk/app 直调绿点、apk/env 直调红点', () {
+      final app = classifyMarketCompat(
+        format: '',
+        url: 'packages/x.apk',
+        pluginId: 'some-app',
+        entryType: 'apk',
+        category: 'app',
+        platforms: const ['android'],
+      );
+      expect(app.universal, isTrue);
+      final env = classifyMarketCompat(
+        format: '',
+        url: 'packages/x.apk',
+        pluginId: 'some-engine',
+        entryType: 'apk',
+        category: 'env',
+        platforms: const ['android'],
+      );
+      expect(env.universal, isFalse);
+    });
+
+    test('DS 平台先行：apk/app 但只有 win32 也红', () {
+      final verdict = classifyMarketCompat(
+        format: '',
+        url: 'packages/x.apk',
+        pluginId: 'win-app',
+        entryType: 'apk',
+        category: 'app',
+        platforms: const ['win32'],
+      );
+      expect(verdict.universal, isFalse);
+      expect(verdict.reason, contains('Windows'));
     });
 
     test('形态段对不上的 FXPK 走兜底红点，不猜', () {

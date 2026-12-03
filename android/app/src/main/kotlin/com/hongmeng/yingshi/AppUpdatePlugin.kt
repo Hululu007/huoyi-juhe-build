@@ -56,6 +56,35 @@ class AppUpdatePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 )
             }
             "installApk" -> installApk(ctx, call.argument<String>("path").orEmpty(), result)
+            "apkInfo" -> {
+                // 读任意本地 .apk 的归档信息（包名/版本）：读文件不
+                // 受包可见性限制，市场装 DS 独立应用时核对包身份用。
+                // 解析失败回空 map，Dart 侧按读不到处理，不抛错。
+                val path = call.argument<String>("path").orEmpty()
+                val archive = try {
+                    if (path.isEmpty()) null
+                    else ctx.packageManager.getPackageArchiveInfo(path, 0)
+                } catch (e: Exception) {
+                    null
+                }
+                if (archive == null) {
+                    result.success(emptyMap<String, Any>())
+                } else {
+                    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        archive.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        archive.versionCode.toLong()
+                    }
+                    result.success(
+                        mapOf(
+                            "packageName" to (archive.packageName ?: ""),
+                            "versionName" to (archive.versionName ?: ""),
+                            "versionCode" to code,
+                        ),
+                    )
+                }
+            }
             "openUrl" -> {
                 val url = call.argument<String>("url").orEmpty()
                 if (url.isEmpty()) {
