@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:fqapp/actress/actress_db_export.dart';
 import 'package:fqapp/actress/whos_crawl_service.dart';
 import 'package:fqapp/actress/whos_crawl_settings.dart';
 import 'package:fqapp/actress/whos_fetch.dart';
