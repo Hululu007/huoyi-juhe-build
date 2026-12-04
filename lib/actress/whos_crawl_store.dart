@@ -33,6 +33,7 @@ class WhosCrawlStore {
   final Set<String> rankingDone = {}; // 'sub|period'
   final Set<String> framesDone = {}; // 'dimSlug|page'
   final Set<String> topicsDone = {}; // 'cat|page'
+  final Set<String> spiderPagesDone = {}; // 'site|category|page'
 
   /// 已发现的总量（索引总页数、各维度/分类最大页数），落
   /// meta.json 持久化，重启不用重探第一页。
@@ -46,6 +47,8 @@ class WhosCrawlStore {
   static String rankingKey(String sub, String period) => '$sub|$period';
   static String frameKey(String dimSlug, int page) => '$dimSlug|$page';
   static String topicKey(String cat, int page) => '$cat|$page';
+  static String spiderPageKey(String site, String category, int page) =>
+      '$site|$category|$page';
 
   Future<void> open() async {
     await workDir.create(recursive: true);
@@ -89,6 +92,14 @@ class WhosCrawlStore {
       final cat = '${j['cat'] ?? ''}';
       final p = (j['page'] as num?)?.toInt();
       if (p != null) topicsDone.add(topicKey(cat, p));
+    });
+    await _forEachLine('spider_videos_done.jsonl', (j) {
+      final site = '${j['site'] ?? ''}';
+      final cat = '${j['category'] ?? ''}';
+      final p = (j['page'] as num?)?.toInt();
+      if (site.isNotEmpty && p != null) {
+        spiderPagesDone.add(spiderPageKey(site, cat, p));
+      }
     });
   }
 
@@ -371,6 +382,58 @@ class WhosCrawlStore {
     }
   }
 
+  // ---- 蜘蛛站作品（2026-12-04 引擎补令）：经蜘蛛接口取数
+  // 的站与 whos 本站分开暂存——记录带站 id 与分类，vod_id
+  // 在落库时拼成「站id:站内id」防跨站撞键，来源如实记
+  // 站 id，不许混进 whos 的 videos.jsonl 冒充 whos 数据。 ----
+
+  Future<void> appendSpiderVideoPage({
+    required String siteId,
+    required String categoryId,
+    required String categoryName,
+    required int page,
+    required List<WhosVideoRecord> records,
+  }) async {
+    await _appendLines('spider_videos.jsonl', [
+      for (final r in records)
+        {
+          ...r.toJson(),
+          'site': siteId,
+          'category': categoryId,
+          'categoryName': categoryName,
+        },
+    ]);
+    await _appendMarker('spider_videos_done.jsonl', {
+      'site': siteId,
+      'category': categoryId,
+      'page': page,
+    });
+    spiderPagesDone.add(spiderPageKey(siteId, categoryId, page));
+  }
+
+  Stream<
+    ({
+      String siteId,
+      String categoryId,
+      String categoryName,
+      WhosVideoRecord record,
+    })
+  >
+  streamSpiderVideos() async* {
+    final f = _file('spider_videos.jsonl');
+    if (!await f.exists()) return;
+    await for (final line in _lines(f)) {
+      final j = _tryJson(line);
+      if (j == null) continue;
+      yield (
+        siteId: '${j['site'] ?? ''}',
+        categoryId: '${j['category'] ?? ''}',
+        categoryName: '${j['categoryName'] ?? ''}',
+        record: WhosVideoRecord.fromJson(j),
+      );
+    }
+  }
+
   Stream<String> _lines(File f) {
     return f
         .openRead()
@@ -398,6 +461,7 @@ class WhosCrawlStore {
       'ranking.jsonl',
       'frames.jsonl',
       'topics.jsonl',
+      'spider_videos.jsonl',
     ]) {
       final f = _file(name);
       if (await f.exists() && await f.length() > 0) return true;
@@ -419,6 +483,7 @@ class WhosCrawlStore {
     rankingDone.clear();
     framesDone.clear();
     topicsDone.clear();
+    spiderPagesDone.clear();
     actressIndexTotalPages = null;
     framesMaxPages.clear();
     topicsMaxPages.clear();

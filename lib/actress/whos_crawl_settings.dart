@@ -65,20 +65,55 @@ const whosAmateurName = '素人';
 /// 拿不到时引擎回落这里。
 const String whosDefaultBaseUrl = 'https://whos.tv';
 
+/// 爬取引擎口径（用户 2026-12-04 补令）：选中的站按其
+/// 登记引擎走内置蜘蛛宿主取数——Python 站走 py 蜘蛛宿主、
+/// Java 站走 jar 蜘蛛宿主，经蜘蛛自身的分类/详情接口分页
+/// 取数落库；不许另起裸 HTTP 抓站绕开蜘蛛层。
+abstract final class WhosCrawlEngine {
+  /// whos 本站：本树没有 whos 的蜘蛛登记（站点库实查无此
+  /// 登记），走 whos 专用爬取引擎（既有实现，不冒充蜘蛛）。
+  static const dedicated = 'dedicated';
+
+  /// pyImport 登记：PyBridge 宿主（PySiteContentClient）。
+  static const python = 'python';
+
+  /// jarImport 登记：JarBridge 宿主（JarSiteContentClient）。
+  static const java = 'java';
+
+  /// 其余有统一客户端可调用面的登记（MacCMS/JS/XBPQ/书源/
+  /// 插件/网盘等，同样经蜘蛛层 DramaSiteContentClient 取数）。
+  static const spider = 'spider';
+
+  /// 登记在本机没有可调用面（如 drpy JS 站运行时未接入）：
+  /// 爬取直接中文拦下，不许裸抓冒充。
+  static const unsupported = 'unsupported';
+
+  static String labelOf(String engine) => switch (engine) {
+    dedicated => 'whos 专用引擎',
+    python => 'Python 蜘蛛',
+    java => 'Java 蜘蛛',
+    spider => '站源蜘蛛',
+    _ => '暂无可用引擎',
+  };
+}
+
 /// 爬取目标站（窗口站点筛选框的一项）：id 与影视站点列表
 /// 的站 id 对齐；baseUrl 是引擎拼路径的站根（同结构 whos
 /// 类源的镜像地址），拿不到地址时为空串、引擎回落
-/// [whosDefaultBaseUrl]。
+/// [whosDefaultBaseUrl]；engine 是该站的登记引擎口径
+/// （见 [WhosCrawlEngine]），爬取按它分发。
 class WhosCrawlTargetSite {
   const WhosCrawlTargetSite({
     required this.id,
     required this.name,
     this.baseUrl = '',
+    this.engine = WhosCrawlEngine.dedicated,
   });
 
   final String id;
   final String name;
   final String baseUrl;
+  final String engine;
 
   /// 内置缺省项：whos 本站。
   static const whosDefault = WhosCrawlTargetSite(
@@ -108,6 +143,7 @@ class WhosCrawlSettings {
     this.targetSiteId = 'whos',
     this.targetSiteName = 'whos.tv',
     this.targetBaseUrl = whosDefaultBaseUrl,
+    this.targetEngine = WhosCrawlEngine.dedicated,
   }) : catVideoLibrary = catVideoLibrary ?? true,
        catRankingSubs =
            catRankingSubs ?? {for (final s in whosRankingSubs) s.slug},
@@ -143,6 +179,11 @@ class WhosCrawlSettings {
   String targetSiteId;
   String targetSiteName;
   String targetBaseUrl;
+
+  /// 目标站的登记引擎口径（见 [WhosCrawlEngine]）：爬取按
+  /// 它分发——蜘蛛站走蜘蛛宿主、whos 走专用引擎、无可用
+  /// 引擎的站直接拦下。
+  String targetEngine;
 
   /// 引擎用的站根：去空白与尾斜杠；空或不是 http(s) 时
   /// 回落 [whosDefaultBaseUrl]（镜像站登记没地址不许拼出
@@ -185,6 +226,7 @@ class WhosCrawlSettings {
     'targetSiteId': targetSiteId,
     'targetSiteName': targetSiteName,
     'targetBaseUrl': targetBaseUrl,
+    'targetEngine': targetEngine,
   };
 
   static WhosCrawlSettings fromJson(Map<String, Object?> json) {
@@ -223,6 +265,7 @@ class WhosCrawlSettings {
       targetSiteId: '${json['targetSiteId'] ?? 'whos'}',
       targetSiteName: '${json['targetSiteName'] ?? 'whos.tv'}',
       targetBaseUrl: '${json['targetBaseUrl'] ?? whosDefaultBaseUrl}',
+      targetEngine: '${json['targetEngine'] ?? WhosCrawlEngine.dedicated}',
     );
   }
 

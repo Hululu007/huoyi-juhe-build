@@ -5,12 +5,16 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import '../services/drama_site_content.dart';
+import '../services/drama_sites.dart';
+import '../services/source_registry.dart';
 import 'import_job_service.dart' show ImportForegroundBridge, MethodChannelImportForegroundBridge, NoopImportForegroundBridge;
 import 'whos_crawl_settings.dart';
 import 'whos_crawl_store.dart';
 import 'whos_fetch.dart';
 import 'whos_library_builder.dart';
 import 'whos_parse.dart';
+import 'whos_spider_crawl.dart';
 
 /// 爬取阶段（弹窗阶段序与本枚举一致）。
 enum WhosCrawlPhase {
@@ -120,6 +124,7 @@ class WhosCrawlService {
     WhosExportStoreFactory? exportStoreFactory,
     Future<Directory> Function()? supportDirProvider,
     ImportForegroundBridge? foreground,
+    WhosSpiderClientResolver? spiderClientResolver,
     this.workerCount = 3,
   }) : _fetcher = fetcher ?? ValidatorWhosFetcher(),
        _executorFactory = executorFactory ?? sqfliteWhosDbExecutorFactory,
@@ -127,6 +132,9 @@ class WhosCrawlService {
            exportStoreFactory ?? sqfliteWhosExportStoreFactory,
        _supportDirProvider =
            supportDirProvider ?? getApplicationSupportDirectory,
+       _spiderClientResolver =
+           spiderClientResolver ??
+           ((siteId) => SourceRegistry.instance.clientFor(siteId)),
        _foreground = foreground ?? MethodChannelImportForegroundBridge() {
     // 重试过程如实进日志框（502 不许静默重试）。
     final f = _fetcher;
@@ -141,6 +149,10 @@ class WhosCrawlService {
   final WhosDbExecutorFactory _executorFactory;
   final WhosExportStoreFactory _exportStoreFactory;
   final Future<Directory> Function() _supportDirProvider;
+
+  /// 蜘蛛站取数口（引擎补令）：目标站是蜘蛛登记时经它拿
+  /// 蜘蛛层客户端，绝不回退裸抓。测试可注入桩客户端。
+  final WhosSpiderClientResolver _spiderClientResolver;
   final ImportForegroundBridge _foreground;
 
   /// 取页并发（脚本实证并发不提速、瓶颈在 validator 端，
@@ -317,7 +329,14 @@ class WhosCrawlService {
     );
     unawaited(_foreground.start('正在爬取 whos 女优库'));
     try {
-      await _run(settings, store, saveDir);
+      // 引擎分发（2026-12-04 补令）：whos 本站走专用引擎；
+      // 其余目标站一律走蜘蛛层（按登记引擎经蜘蛛接口取数），
+      // 没有可用引擎的站在 _runSpider 里中文拦下。
+      if (settings.targetEngine == WhosCrawlEngine.dedicated) {
+        await _run(settings, store, saveDir);
+      } else {
+        await _runSpider(settings, store, saveDir);
+      }
     } catch (e) {
       if (!_cancelled) {
         _setState(
@@ -572,6 +591,247 @@ class WhosCrawlService {
           mergeResult: result,
           message:
               '爬取完成，库已更新：${result.summaryZh}。'
+              '文件在 ${result.dbPath}',
+        ),
+      );
+      _log('全部完成。库文件：${result.dbPath}');
+    } else {
+      _setState(
+        state.value.copyWith(
+          runState: WhosCrawlRunState.failed,
+          error: result.error ?? '落库失败',
+          mergeResult: result,
+        ),
+      );
+      _log('落库失败：${result.error ?? ''}');
+    }
+  }
+
+  /// 蜘蛛路径的失败出口：中文原因上屏＋进日志，不许静默。
+  void _failSpider(String reason) {
+    _setState(
+      state.value.copyWith(
+        runState: WhosCrawlRunState.failed,
+        error: reason,
+      ),
+    );
+    _log(reason);
+  }
+
+  /// 蜘蛛条目 → 暂存记录：播放地址经蜘蛛详情＋取流接口
+  /// 现取（详情取不到不拖垮整页：先落列表事实，地址留空，
+  /// 后续打开/再爬时补）。
+  Future<List<WhosVideoRecord>> _spiderRecords(
+    DramaSiteContentClient client,
+    List<DramaSiteItem> items,
+    int page,
+  ) async {
+    final records = <WhosVideoRecord>[];
+    for (final item in items) {
+      if (item.id.isEmpty) continue;
+      var playUrl = '';
+      try {
+        final detail = await client.detail(item.id);
+        if (detail.episodes.isNotEmpty) {
+          playUrl = (await client.playSource(detail.episodes.first)).url;
+        }
+      } catch (_) {
+        // 详情/取流失败只丢这一条的播放地址，列表事实照落。
+      }
+      records.add(
+        WhosVideoRecord(
+          code: item.id,
+          title: item.title,
+          pic: item.cover,
+          hash: '',
+          m3u8: playUrl,
+          page: page,
+        ),
+      );
+    }
+    return records;
+  }
+
+  /// 蜘蛛路径编排（2026-12-04 引擎补令）：目标站是蜘蛛
+  /// 登记时，选站→按登记引擎拿蜘蛛客户端→蜘蛛分类/详情
+  /// 接口分页取数→蜘蛛暂存→落库（[WhosSpiderLibraryMerger]）。
+  /// 模式三档与页码/上限继续作编排参数：整站全量＝站的
+  /// 全部分类逐页；按分类＝whos 的面勾选是 whos 站内结构、
+  /// 映射不到蜘蛛分类，同样按站自己的全部分类爬（日志写
+  /// 明）；按女优＝走蜘蛛站内搜索接口按名取数。
+  Future<void> _runSpider(
+    WhosCrawlSettings settings,
+    WhosCrawlStore store,
+    String saveDir,
+  ) async {
+    _phaseProgress.clear();
+    _runDone = 0;
+    _runTotal = 0;
+    final siteId = settings.targetSiteId;
+    final siteName = settings.targetSiteName;
+    final engine = settings.targetEngine;
+    final engineLabel = WhosCrawlEngine.labelOf(engine);
+
+    if (engine == WhosCrawlEngine.unsupported) {
+      _failSpider(
+        '「$siteName」这个站的登记类型在本机还没有可调用的爬虫引擎'
+        '（例如 JS 站点运行时尚未接入），没法用引擎爬取；已停下，'
+        '没有改用裸抓。',
+      );
+      return;
+    }
+    _log('目标站走蜘蛛层取数：「$siteName」（$engineLabel）');
+    DramaSiteContentClient? client;
+    try {
+      client = await _spiderClientResolver(siteId);
+    } catch (_) {
+      client = null;
+    }
+    if (client == null) {
+      _failSpider(
+        '「$siteName」在登记里找不到可用的蜘蛛客户端（站可能已被'
+        '删除或停用，或它的引擎文件不在本机），没法爬；已停下，'
+        '没有改用裸抓。',
+      );
+      return;
+    }
+    if (_cancelled) return _finishCancelled();
+
+    _phaseBegin(WhosCrawlPhase.videos, 0);
+    var aborted = false;
+
+    if (settings.mode == WhosCrawlMode.actress) {
+      final name = settings.actressName.trim();
+      List<DramaSiteItem> hits;
+      try {
+        hits = await client.search(name);
+      } catch (error) {
+        _failSpider(
+          '「$siteName」的蜘蛛搜索接口取数失败：'
+          '${error.toString().split('\n').first}。已停下，断点保留。',
+        );
+        return;
+      }
+      if (_cancelled) return _finishCancelled();
+      final records = await _spiderRecords(client, hits, 1);
+      await store.appendSpiderVideoPage(
+        siteId: siteId,
+        categoryId: '__search__',
+        categoryName: '搜索：$name',
+        page: 1,
+        records: records,
+      );
+      _phaseTick(WhosCrawlPhase.videos);
+      _log('按女优走站内搜索「$name」：取到 ${records.length} 条，已暂存');
+    } else {
+      if (settings.mode == WhosCrawlMode.category) {
+        _log('按分类模式：勾选面是 whos 站内结构，蜘蛛站按它自己的全部分类爬');
+      }
+      List<DramaSiteCategory> categories;
+      try {
+        categories = await client.categories();
+      } catch (error) {
+        _failSpider(
+          '「$siteName」的蜘蛛分类接口取数失败：'
+          '${error.toString().split('\n').first}。已停下，断点保留。',
+        );
+        return;
+      }
+      if (categories.isEmpty) {
+        categories = const [DramaSiteCategory('', '全部')];
+      }
+      _log('蜘蛛分类 ${categories.length} 个，开始逐分类分页取数');
+      final startPage = settings.videoStartPage < 1
+          ? 1
+          : settings.videoStartPage;
+      // 页上限：设置里给了就按设置；没给给一个防失控硬顶
+      // （蜘蛛站分类页数有限，2000 页足够全量，撞顶会打日志）。
+      final pageLimit = settings.videoPageLimit ?? 2000;
+      outer:
+      for (final category in categories) {
+        var fetched = 0;
+        var page = startPage;
+        while (fetched < pageLimit) {
+          if (_cancelled) break outer;
+          if (aborted) break outer;
+          final key = WhosCrawlStore.spiderPageKey(siteId, category.id, page);
+          if (store.spiderPagesDone.contains(key)) {
+            page++;
+            continue;
+          }
+          DramaSiteCatalogPage result;
+          try {
+            result = await client.catalog(category.id, page);
+            _consecutiveFailures = 0;
+          } catch (error) {
+            _consecutiveFailures++;
+            _failedTasks++;
+            _log(
+              '分类「${category.name}」第 $page 页取数失败'
+              '（${error.toString().split('\n').first}），不落标记、下轮重取',
+            );
+            if (_consecutiveFailures >= networkAbortThreshold) {
+              aborted = true;
+            }
+            page++;
+            fetched++;
+            continue;
+          }
+          final records = await _spiderRecords(client, result.items, page);
+          await store.appendSpiderVideoPage(
+            siteId: siteId,
+            categoryId: category.id,
+            categoryName: category.name,
+            page: page,
+            records: records,
+          );
+          _phaseTick(WhosCrawlPhase.videos);
+          fetched++;
+          if (!result.hasMore || result.items.isEmpty) break;
+          page++;
+        }
+        if (fetched >= pageLimit) {
+          _log('分类「${category.name}」已达本轮页上限 $pageLimit 页，余下下轮续爬');
+        }
+      }
+    }
+
+    if (_cancelled) return _finishCancelled();
+    if (aborted) {
+      _failSpider(
+        '「$siteName」的蜘蛛接口连续取数失败，已停下（多半是网络'
+        '不通或站本身打不开）。已取到的都存好了，恢复后点「继续'
+        '爬取」会从断点接着爬。',
+      );
+      return;
+    }
+
+    // 落库：蜘蛛暂存并进同一个库（来源如实记站 id）。
+    _phaseBegin(WhosCrawlPhase.build, 1);
+    final merger = WhosSpiderLibraryMerger(executorFactory: _executorFactory);
+    final result = await merger.merge(store: store, saveDir: saveDir);
+    _phaseTick(WhosCrawlPhase.build);
+    if (_cancelled) return _finishCancelled();
+    if (result.ok && _failedTasks > 0) {
+      _log('落库完成：${result.summaryZh}');
+      _setState(
+        state.value.copyWith(
+          runState: WhosCrawlRunState.failed,
+          mergeResult: result,
+          error:
+              '有 $_failedTasks 页没取到（已保留断点、没取到的下次自动重取）；'
+              '已取到的部分已并进库：${result.summaryZh}。',
+        ),
+      );
+      _log('本轮收工：$_failedTasks 页未取到，下轮重取。');
+    } else if (result.ok) {
+      _log('落库完成：${result.summaryZh}');
+      _setState(
+        state.value.copyWith(
+          runState: WhosCrawlRunState.completed,
+          mergeResult: result,
+          message:
+              '爬取完成（$engineLabel），库已更新：${result.summaryZh}。'
               '文件在 ${result.dbPath}',
         ),
       );
@@ -1112,6 +1372,7 @@ WhosCrawlService whosCrawlServiceForTest({
   required WhosDbExecutorFactory executorFactory,
   required WhosExportStoreFactory exportStoreFactory,
   required Future<Directory> Function() supportDirProvider,
+  WhosSpiderClientResolver? spiderClientResolver,
 }) {
   return WhosCrawlService(
     fetcher: fetcher,
@@ -1119,5 +1380,6 @@ WhosCrawlService whosCrawlServiceForTest({
     exportStoreFactory: exportStoreFactory,
     supportDirProvider: supportDirProvider,
     foreground: NoopImportForegroundBridge(),
+    spiderClientResolver: spiderClientResolver,
   );
 }

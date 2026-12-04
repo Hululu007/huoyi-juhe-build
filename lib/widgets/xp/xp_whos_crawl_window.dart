@@ -12,12 +12,32 @@ import '../plugin_zone_view.dart' show currentCultivationXp;
 import 'xp_import_progress_dialog.dart';
 import 'xp_window_kit.dart';
 
+/// 站点登记类型 → 爬取引擎口径（2026-12-04 补令）：py
+/// 登记走 Python 蜘蛛、jar 登记走 Java 蜘蛛、其余有统一
+/// 客户端可调用面的登记走蜘蛛层；没有可调用面的登记
+/// （drpy JS 站运行时未接入、本地 HTML 站等）如实标
+/// unsupported，爬取时中文拦下，不许裸抓冒充。
+String whosCrawlEngineOfKind(SourceKind? kind) => switch (kind) {
+  SourceKind.pyImport => WhosCrawlEngine.python,
+  SourceKind.jarImport => WhosCrawlEngine.java,
+  SourceKind.customMaccms ||
+  SourceKind.jsImport ||
+  SourceKind.xbpqImport ||
+  SourceKind.legadoImport ||
+  SourceKind.idjPlugin ||
+  SourceKind.cloudDrive ||
+  SourceKind.remoteJson => WhosCrawlEngine.spider,
+  _ => WhosCrawlEngine.unsupported,
+};
+
 /// 爬取目标站清单的缺省装配（生产）：影视站点列表里现在
 /// 有几个站、筛选框里就列几个——whos 本站打头，其余按
 /// [visibleVideoZoneSites] 的现行可见表组装，站根取该站
 /// 登记地址里的第一个 http(s) 地址（镜像站多地址时取
 /// 首个）；登记里拿不到地址的站 baseUrl 为空，引擎回落
-/// whos 本站根。读登记失败时只剩 whos 本站一项，不挡窗。
+/// whos 本站根。每项按登记类型带引擎口径（见
+/// [whosCrawlEngineOfKind]）。读登记失败时只剩 whos
+/// 本站一项，不挡窗。
 Future<List<WhosCrawlTargetSite>> loadDefaultWhosCrawlTargetSites() async {
   final sites = <WhosCrawlTargetSite>[WhosCrawlTargetSite.whosDefault];
   try {
@@ -30,7 +50,8 @@ Future<List<WhosCrawlTargetSite>> loadDefaultWhosCrawlTargetSites() async {
     )) {
       if (site.id == WhosCrawlTargetSite.whosDefault.id) continue;
       var base = '';
-      final address = byId[site.id]?.address ?? '';
+      final entry = byId[site.id];
+      final address = entry?.address ?? '';
       for (final part in address.split(RegExp(r'[;；,\s]+'))) {
         final candidate = part.trim();
         if (candidate.startsWith('http://') ||
@@ -40,7 +61,12 @@ Future<List<WhosCrawlTargetSite>> loadDefaultWhosCrawlTargetSites() async {
         }
       }
       sites.add(
-        WhosCrawlTargetSite(id: site.id, name: site.name, baseUrl: base),
+        WhosCrawlTargetSite(
+          id: site.id,
+          name: site.name,
+          baseUrl: base,
+          engine: whosCrawlEngineOfKind(entry?.kind),
+        ),
       );
     }
   } catch (_) {
@@ -337,6 +363,7 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
     final target = _selectedTarget;
     s.targetSiteId = target.id;
     s.targetSiteName = target.name;
+    s.targetEngine = target.engine;
     // 站没登记网址：落字成 whos 本站根，设置里记的就是
     // 实际要爬的根，别留空让引擎猜。
     s.targetBaseUrl = target.baseUrl.isEmpty
@@ -542,12 +569,22 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                   _settings.targetSiteId = site.id;
                   _settings.targetSiteName = site.name;
                   _settings.targetBaseUrl = site.baseUrl;
+                  _settings.targetEngine = site.engine;
                 }
               }
             });
           },
         ),
-        if (selected.baseUrl.isEmpty)
+        // 引擎口径如实标在站名下面：这个站爬取时走哪台
+        // 引擎，用户点开始前就看得见（补令口径）。
+        Text(
+          selected.engine == WhosCrawlEngine.unsupported
+              ? '这个站的登记类型在本机还没有可调用的爬虫引擎，点开始会被拦下并说明原因。'
+              : '这个站走${WhosCrawlEngine.labelOf(selected.engine)}取数。',
+          style: const TextStyle(fontSize: 12, color: Color(0xFF666666)),
+        ),
+        if (selected.engine == WhosCrawlEngine.dedicated &&
+            selected.baseUrl.isEmpty)
           const Text(
             '这个站没登记网址，爬取时按 whos.tv 的地址走。',
             style: TextStyle(fontSize: 12, color: Color(0xFF666666)),
