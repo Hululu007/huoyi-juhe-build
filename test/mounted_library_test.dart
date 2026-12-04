@@ -584,6 +584,10 @@ void main() {
       await pumpUntil(() => find.text('浏览作品甲').evaluate().isNotEmpty);
       expect(find.text('浏览作品甲'), findsOneWidget);
       expect(find.text('浏览作品乙'), findsOneWidget);
+      // 计数后补（番茄 12.23 首屏提速定版：列表先行出画、
+      // 分类计数异步补上）——等计数落齐再断言，别按旧的
+      // 「计数与列表同时到」口径卡它。
+      await pumpUntil(() => find.text('有码 1').evaluate().isNotEmpty);
       expect(find.text('有码 1'), findsOneWidget);
       await tester.tap(find.text('无码 1'));
       await pumpUntil(() => find.text('浏览作品甲').evaluate().isEmpty);
