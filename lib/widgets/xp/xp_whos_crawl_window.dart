@@ -455,6 +455,14 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                 minimizeButtonKey: const ValueKey('whos-minimize'),
                 closeButtonKey: const ValueKey('whos-close'),
               ),
+              // 按钮行固定在标题栏正下方（窗口顶部）、不进滚动区：
+              // 设置再长、窗再矮，「开始爬取」也常驻可见可点。
+              // （真机四报件一先修成固定底栏，2026-12-04 用户
+              // 亲口纠正：启动要固定到上面——以此为准。）
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                child: _buildButtons(state),
+              ),
               Flexible(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -470,14 +478,6 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                     ],
                   ),
                 ),
-              ),
-              // 按钮行是窗口固定底栏，不进滚动区：设置再长、
-              // 窗再矮，「开始爬取」也常驻可见可点（真机四报
-              // 件一：按钮原先排在滚动区最底部被挤出可视区，
-              // 用户眼里等于没有开始按钮）。
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: _buildButtons(state),
               ),
             ],
           );

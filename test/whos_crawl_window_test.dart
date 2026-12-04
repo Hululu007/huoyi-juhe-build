@@ -162,11 +162,11 @@ void main() {
     expect(find.byKey(const ValueKey('whos-actress-name')), findsOneWidget);
   });
 
-  testWidgets('小窗面下开始按钮常驻可见可点（固定底栏，不靠滚动）', (
+  testWidgets('小窗面下开始按钮常驻可见可点（固定顶栏，不靠滚动）', (
     tester,
   ) async {
     // 不放大测试面：默认 800x600 就是真机小窗的情形——按钮
-    // 行在固定底栏里，不许再被滚动区挤出可视区。
+    // 行在标题栏正下方的固定顶栏里，不许再被滚动区挤出可视区。
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
