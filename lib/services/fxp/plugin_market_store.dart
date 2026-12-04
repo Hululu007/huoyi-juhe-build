@@ -22,6 +22,8 @@ import '../source_registry.dart';
 import '../transform/transform_market_binding.dart';
 import '../transform/transform_pack.dart';
 import 'ds_packages.dart';
+import 'ds_python_runtime.dart';
+import 'ds_runtime.dart';
 import 'fxp_package.dart';
 import 'market_compat.dart';
 import 'market_core.dart';
@@ -54,7 +56,9 @@ import 'module_store.dart';
 ///   通道），台账只记「已调起安装」，不冒充已装好；
 /// - live/app 直播配置 JSON → 逐条落 [LiveSubscriptionStore]；
 /// - source 游戏资源包（nes-games/j2me-games）→ 解压落共享目录
-///   dsplayer/game/（包内 source.json 的 target/desc 定版落点）。
+///   dsplayer/game/（包内 source.json 的 target/desc 定版落点）；
+/// - import 二进制运行时（python 一条）→ B 路解压落应用支持目录
+///   ds_runtimes/python，跑起来归 DsPythonRuntime（独立进程）。
 
 /// 市场索引地址（单一来源，与插件仓库同仓）。
 const String kPluginMarketIndexUrl =
@@ -1364,8 +1368,60 @@ class PluginMarketStore {
       'apk' => _installDsApk(bytes, entry, onProgress: onProgress),
       'live' => _installDsLive(bytes, entry),
       'source' => _installDsResource(bytes, entry, onProgress: onProgress),
+      'import' => _installDsRuntime(bytes, entry, onProgress: onProgress),
       _ => MarketInstallOutcome(ok: false, message: entry.unsupportedReason),
     };
+  }
+
+  /// DS 运行时包（import/binary-runtime）分发：B 路解压消费——
+  /// 验包内契约（plugin.json）→ 整包解压到应用支持目录
+  /// `ds_runtimes/<id>` → 台账登记落点与契约要点，跑起来归
+  /// [DsPythonRuntime]（独立进程执行桥 + pip 依赖管理）。
+  /// 本批只落 python 一条（判定同口径逐条圈定）；其余运行时
+  /// 条目走到这里直接按不支持原因拒（防直接构造条目绕过判定）。
+  Future<MarketInstallOutcome> _installDsRuntime(
+    List<int> bytes,
+    MarketPluginEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    if (entry.pluginId != DsPythonRuntime.pluginId) {
+      return MarketInstallOutcome(
+        ok: false,
+        message: entry.unsupportedReason.isNotEmpty
+            ? entry.unsupportedReason
+            : '这个运行时本版还没有对应的执行面',
+      );
+    }
+    final runtime = DsPythonRuntime.instance;
+    final dir = await runtime.installDir();
+    onProgress?.call(0.8, '正在释放运行时文件…');
+    try {
+      final result = await extractDsRuntimePackage(
+        bytes,
+        dir,
+        expectedName: entry.pluginId,
+      );
+      await runtime.onInstalled();
+      await _recordDsInstall(entry, {
+        'kind': 'runtime',
+        'runtime': result.manifest.runtime,
+        'dir': dir.path,
+        'pythonBin': result.manifest.pythonBin,
+        'loader': result.manifest.loaderPath,
+        'siteDir': result.manifest.siteDir,
+        'fileCount': result.fileCount,
+      });
+      return MarketInstallOutcome(
+        ok: true,
+        message: 'Python 运行时已安装（独立进程版，与内置 Python '
+            '引擎并存）；在下方「已安装」里点「依赖管理」可一键装爬虫依赖',
+        addedSites: result.fileCount,
+      );
+    } on FormatException catch (error) {
+      return MarketInstallOutcome(ok: false, message: error.message);
+    } catch (error) {
+      return MarketInstallOutcome(ok: false, message: '安装失败：$error');
+    }
   }
 
   /// DS-1 真·独立 APK：落应用支持目录的临时 .apk → 读归档信息
@@ -1511,6 +1567,18 @@ class PluginMarketStore {
     if (record == null) return null;
     final kind = '${record['kind'] ?? ''}';
     ledger.remove(entry.pluginId);
+    if (kind == 'runtime') {
+      // 落点只认现算的安装目录（不信台账里的路径串，防台账损坏
+      // 时误删别处）；整目录删，含 pip 装进 site-packages 的依赖。
+      final dir = await DsPythonRuntime.instance.installDir();
+      if (await dir.exists()) await dir.delete(recursive: true);
+      DsPythonRuntime.instance.onUninstalled();
+      await _writeDsLedger(ledger);
+      return MarketInstallOutcome(
+        ok: true,
+        message: '已卸载「${entry.name}」，运行时文件与装过的依赖已清掉',
+      );
+    }
     if (kind == 'live') {
       final store = LiveSubscriptionStore.instance;
       await store.load();

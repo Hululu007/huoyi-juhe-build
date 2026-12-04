@@ -125,7 +125,11 @@ void main() {
       expect(entry.pluginId, 'py');
       expect(entry.category, 'env');
       expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('引擎插件包'));
+      // py 爬虫引擎是身份锁（绑定只认鸿蒙本体），原因指明实情
+      // 与替代路（市场 import 的「Python 运行时」），见 DS
+      // Python 运行时专项（DS_PY_RUNTIME）。
+      expect(entry.unsupportedReason, contains('只认鸿蒙本体'));
+      expect(entry.unsupportedReason, contains('Python 运行时'));
     });
 
     test('apk 独立应用（app）12 条全绿点（DS-1）', () {
@@ -194,7 +198,7 @@ void main() {
   });
 
   group('全索引聚合口径', () {
-    test('绿点 = 154（段二建路后，夹具 200 条口径），其余全红且原因非空', () {
+    test('绿点 = 155（段二建路＋Python 运行时翻绿后，夹具 200 条口径），其余全红且原因非空', () {
       final universal = entries.where((e) => e.marketCompat.universal);
       final unsupported = entries.where((e) => !e.marketCompat.universal);
       // 段二前 72 = py 站点包 57 + DS 已支持 15（apk/app 12＋
@@ -202,7 +206,10 @@ void main() {
       // 直播 29＋模块 actress 1＋idj 1 → 夹具口径绿 154、
       // 红 46（DS 未建路 44＋海阔在飞 2）。线上 203 条口径
       // 另多 data 2 绿与 1 条 DS 红：绿 156、红 47（见段二报告）。
-      expect(universal.length, 154);
+      // DS Python 运行时专项再 +1：import 的 python 运行时翻绿
+      // （解压消费＋独立进程＋pip 依赖管理）→ 夹具绿 155、红 45
+      // （DS 未建路 43＋海阔在飞 2）。
+      expect(universal.length, 155);
       expect(
         universal.where((e) => fxpKindOfPluginId(e.pluginId) == 'py').length,
         57,
@@ -212,10 +219,10 @@ void main() {
         containsAll(<String>{
           'bundle', 'idmplus', 'mtmanager', 'aigw', 'raccoon', 'zhipu-gw',
           'docker-vm', 'j2me-loader', 'nostalgia-nes', 'nesemu-cn', 'jl-mod',
-          'lemuroid', 'iptv-ccsh', 'nes-games', 'j2me-games',
+          'lemuroid', 'iptv-ccsh', 'nes-games', 'j2me-games', 'python',
         }),
       );
-      expect(unsupported.length, entries.length - 154);
+      expect(unsupported.length, entries.length - 155);
       expect(unsupported.every((e) => e.unsupportedReason.isNotEmpty), isTrue);
       expect(universal.every((e) => e.unsupportedReason.isEmpty), isTrue);
     });

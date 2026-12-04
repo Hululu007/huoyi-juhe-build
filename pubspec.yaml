@@ -127,6 +127,11 @@ flutter:
 
   assets:
     - assets/config/config.json
+    # DS Python 运行时（独立进程）的蜘蛛驱动与宿主：与 Chaquopy
+    # 内置宿主同源，运行时装上后由 DsPythonRuntime 释放到支持目录
+    # 再用运行时解释器拉起。
+    - assets/py_runtime/py_spider_host.py
+    - assets/py_runtime/spider_driver.py
     # bytevc2 转码验证页的最小转码样本（64x64、0.5 秒、H.264+AAC）。
     - assets/bytevc2/test_sample.mp4
     # 创建人物界面的背景音乐：《修仙缘》15 秒片段循环播。

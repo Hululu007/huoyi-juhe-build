@@ -68,6 +68,9 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(SystemProxyPlugin())
         // bytevc2 转码验证（43 轮验证批）：设置页验证入口的四项探测通道。
         flutterEngine.plugins.add(Bytevc2VerifyPlugin())
+        // 独立进程执行桥（juhe/runtime_exec）：跑市场装的 DS Python
+        // 运行时等解压出来的本地可执行文件，见 RuntimeExecPlugin。
+        flutterEngine.plugins.add(RuntimeExecPlugin())
         // 变身包桌面图标桥（fqapp/transform_icon）：activity-alias
         // 切换桌面图标，见 TransformIconPlugin 与 Manifest 别名组。
         flutterEngine.plugins.add(TransformIconPlugin())

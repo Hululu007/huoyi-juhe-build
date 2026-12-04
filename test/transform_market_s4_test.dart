@@ -331,9 +331,10 @@ void main() {
             .firstWhere((e) => e.pluginId == 'com.fanren.core.fqapi');
         expect(foreign.attributionLabel, contains('外来芯'));
         // 插件侧不被 cores 污染（与既有口径同数；段二建路后
-        // 可装数 154，见 market_compat_test 聚合口径）。
+        // 可装数 154，DS Python 运行时专项 +1 → 155，见
+        // market_compat_test 聚合口径）。
         expect(store.entries.length, 200);
-        expect(store.entries.where((e) => e.installable).length, 154);
+        expect(store.entries.where((e) => e.installable).length, 155);
       }
     });
   });
