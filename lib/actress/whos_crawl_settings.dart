@@ -61,6 +61,33 @@ const whosVideoTotalPages = 28487;
 /// 素人特殊名（演员页排序排队尾，HANDOVER 11.3）。
 const whosAmateurName = '素人';
 
+/// 目标站缺省根（whos 类源）：设置没选站、或选的站地址
+/// 拿不到时引擎回落这里。
+const String whosDefaultBaseUrl = 'https://whos.tv';
+
+/// 爬取目标站（窗口站点筛选框的一项）：id 与影视站点列表
+/// 的站 id 对齐；baseUrl 是引擎拼路径的站根（同结构 whos
+/// 类源的镜像地址），拿不到地址时为空串、引擎回落
+/// [whosDefaultBaseUrl]。
+class WhosCrawlTargetSite {
+  const WhosCrawlTargetSite({
+    required this.id,
+    required this.name,
+    this.baseUrl = '',
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+
+  /// 内置缺省项：whos 本站。
+  static const whosDefault = WhosCrawlTargetSite(
+    id: 'whos',
+    name: 'whos.tv',
+    baseUrl: whosDefaultBaseUrl,
+  );
+}
+
 /// 爬取设置（持久化：打开窗口即上次选好的样子）。
 class WhosCrawlSettings {
   WhosCrawlSettings({
@@ -78,6 +105,9 @@ class WhosCrawlSettings {
     this.topicsPageLimit,
     this.actressName = '',
     this.actressPageLimit,
+    this.targetSiteId = 'whos',
+    this.targetSiteName = 'whos.tv',
+    this.targetBaseUrl = whosDefaultBaseUrl,
   }) : catVideoLibrary = catVideoLibrary ?? true,
        catRankingSubs =
            catRankingSubs ?? {for (final s in whosRankingSubs) s.slug},
@@ -109,6 +139,26 @@ class WhosCrawlSettings {
   String actressName;
   int? actressPageLimit;
 
+  // 目标站点（窗口筛选框选的站；默认 whos 本站）。
+  String targetSiteId;
+  String targetSiteName;
+  String targetBaseUrl;
+
+  /// 引擎用的站根：去空白与尾斜杠；空或不是 http(s) 时
+  /// 回落 [whosDefaultBaseUrl]（镜像站登记没地址不许拼出
+  /// 坏 URL）。
+  String get normalizedTargetBaseUrl {
+    var value = targetBaseUrl.trim();
+    while (value.endsWith('/')) {
+      value = value.substring(0, value.length - 1);
+    }
+    if (value.isEmpty ||
+        !(value.startsWith('http://') || value.startsWith('https://'))) {
+      return whosDefaultBaseUrl;
+    }
+    return value;
+  }
+
   /// 影片库本次范围的末页（含）。
   int get videoEndPage {
     final limit = videoPageLimit;
@@ -132,6 +182,9 @@ class WhosCrawlSettings {
     'topicsPageLimit': topicsPageLimit,
     'actressName': actressName,
     'actressPageLimit': actressPageLimit,
+    'targetSiteId': targetSiteId,
+    'targetSiteName': targetSiteName,
+    'targetBaseUrl': targetBaseUrl,
   };
 
   static WhosCrawlSettings fromJson(Map<String, Object?> json) {
@@ -167,6 +220,9 @@ class WhosCrawlSettings {
       topicsPageLimit: optInt('topicsPageLimit'),
       actressName: '${json['actressName'] ?? ''}',
       actressPageLimit: optInt('actressPageLimit'),
+      targetSiteId: '${json['targetSiteId'] ?? 'whos'}',
+      targetSiteName: '${json['targetSiteName'] ?? 'whos.tv'}',
+      targetBaseUrl: '${json['targetBaseUrl'] ?? whosDefaultBaseUrl}',
     );
   }
 

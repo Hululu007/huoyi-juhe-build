@@ -6,8 +6,48 @@ import 'package:flutter/material.dart';
 import '../../actress/whos_crawl_service.dart';
 import '../../actress/whos_crawl_settings.dart';
 import '../../actress/whos_parse.dart' show WhosActressEntry;
+import '../../pages/video_page.dart' show visibleVideoZoneSites;
+import '../../services/source_registry.dart';
+import '../plugin_zone_view.dart' show currentCultivationXp;
 import 'xp_import_progress_dialog.dart';
 import 'xp_window_kit.dart';
+
+/// 爬取目标站清单的缺省装配（生产）：影视站点列表里现在
+/// 有几个站、筛选框里就列几个——whos 本站打头，其余按
+/// [visibleVideoZoneSites] 的现行可见表组装，站根取该站
+/// 登记地址里的第一个 http(s) 地址（镜像站多地址时取
+/// 首个）；登记里拿不到地址的站 baseUrl 为空，引擎回落
+/// whos 本站根。读登记失败时只剩 whos 本站一项，不挡窗。
+Future<List<WhosCrawlTargetSite>> loadDefaultWhosCrawlTargetSites() async {
+  final sites = <WhosCrawlTargetSite>[WhosCrawlTargetSite.whosDefault];
+  try {
+    final registry = SourceRegistry.instance;
+    await registry.load();
+    final byId = {for (final e in registry.custom) e.id: e};
+    for (final site in visibleVideoZoneSites(
+      registry.custom,
+      currentCultivationXp(),
+    )) {
+      if (site.id == WhosCrawlTargetSite.whosDefault.id) continue;
+      var base = '';
+      final address = byId[site.id]?.address ?? '';
+      for (final part in address.split(RegExp(r'[;；,\s]+'))) {
+        final candidate = part.trim();
+        if (candidate.startsWith('http://') ||
+            candidate.startsWith('https://')) {
+          base = candidate;
+          break;
+        }
+      }
+      sites.add(
+        WhosCrawlTargetSite(id: site.id, name: site.name, baseUrl: base),
+      );
+    }
+  } catch (_) {
+    // 登记读不出来就只给 whos 本站，窗口照常能开能爬。
+  }
+  return sites;
+}
 
 /// 一键爬取窗口的显隐/最小化状态（进程级单例）：窗口只是
 /// 服务的脸——关窗、最小化都不碰任务本体（任务在
@@ -46,10 +86,14 @@ class WhosCrawlWindowController {
 /// XP 窗口（上方设置区＋下方日志框，同一窗口上下两区——
 /// 2026-12-03 布局定版，先前「选择面/进度面互切」口径作废）。
 class WhosCrawlWindowHost extends StatelessWidget {
-  const WhosCrawlWindowHost({super.key, this.service});
+  const WhosCrawlWindowHost({super.key, this.service, this.targetSitesLoader});
 
   /// 测试注入用；缺省走进程级单例服务。
   final WhosCrawlService? service;
+
+  /// 目标站点清单装配（测试注入用）；缺省走
+  /// [loadDefaultWhosCrawlTargetSites]（影视站点列表现行表）。
+  final Future<List<WhosCrawlTargetSite>> Function()? targetSitesLoader;
 
   WhosCrawlService get _service => service ?? WhosCrawlService.instance;
 
@@ -76,7 +120,10 @@ class WhosCrawlWindowHost extends StatelessWidget {
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.92,
                     ),
-                    child: _WhosCrawlWindow(service: _service),
+                    child: _WhosCrawlWindow(
+                      service: _service,
+                      targetSitesLoader: targetSitesLoader,
+                    ),
                   ),
                 ),
               ),
@@ -148,9 +195,10 @@ class WhosCrawlWindowHost extends StatelessWidget {
 }
 
 class _WhosCrawlWindow extends StatefulWidget {
-  const _WhosCrawlWindow({required this.service});
+  const _WhosCrawlWindow({required this.service, this.targetSitesLoader});
 
   final WhosCrawlService service;
+  final Future<List<WhosCrawlTargetSite>> Function()? targetSitesLoader;
 
   @override
   State<_WhosCrawlWindow> createState() => _WhosCrawlWindowState();
@@ -163,6 +211,9 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
   bool _loaded = false;
   String _saveDir = '';
   List<WhosActressEntry> _roster = const [];
+  List<WhosCrawlTargetSite> _targetSites = const [
+    WhosCrawlTargetSite.whosDefault,
+  ];
   String? _notice;
 
   final _actressCtrl = TextEditingController();
@@ -226,11 +277,22 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
     final settings = await WhosCrawlSettings.load();
     final dir = await WhosSavePath.resolveDir();
     final roster = await _service.loadRoster();
+    var targetSites = const <WhosCrawlTargetSite>[
+      WhosCrawlTargetSite.whosDefault,
+    ];
+    try {
+      final loaded = await (widget.targetSitesLoader ??
+          loadDefaultWhosCrawlTargetSites)();
+      if (loaded.isNotEmpty) targetSites = loaded;
+    } catch (_) {
+      // 站点清单读不出来就只剩 whos 本站一项。
+    }
     if (!mounted) return;
     setState(() {
       _settings = settings;
       _saveDir = dir;
       _roster = roster;
+      _targetSites = targetSites;
       _loaded = true;
       _actressCtrl.text = settings.actressName;
       _videoStartCtrl.text = '${settings.videoStartPage}';
@@ -261,8 +323,25 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
 
   int _startOf(TextEditingController c) => _intOf(c) ?? 1;
 
+  /// 当前选中的目标站（设置里存的 id 已不在清单里——站被
+  /// 删了——就回落清单第一项，不许下拉框对不上值崩掉）。
+  WhosCrawlTargetSite get _selectedTarget {
+    for (final site in _targetSites) {
+      if (site.id == _settings.targetSiteId) return site;
+    }
+    return _targetSites.first;
+  }
+
   WhosCrawlSettings _collect() {
     final s = _settings;
+    final target = _selectedTarget;
+    s.targetSiteId = target.id;
+    s.targetSiteName = target.name;
+    // 站没登记网址：落字成 whos 本站根，设置里记的就是
+    // 实际要爬的根，别留空让引擎猜。
+    s.targetBaseUrl = target.baseUrl.isEmpty
+        ? whosDefaultBaseUrl
+        : target.baseUrl;
     s.actressName = _actressCtrl.text.trim();
     s.videoStartPage = _startOf(_videoStartCtrl);
     s.videoPageLimit = _intOf(_videoCountCtrl);
@@ -361,11 +440,17 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                       _buildProgressZone(state),
                       const SizedBox(height: 10),
                       _buildLogBox(),
-                      const SizedBox(height: 10),
-                      _buildButtons(state),
                     ],
                   ),
                 ),
+              ),
+              // 按钮行是窗口固定底栏，不进滚动区：设置再长、
+              // 窗再矮，「开始爬取」也常驻可见可点（真机四报
+              // 件一：按钮原先排在滚动区最底部被挤出可视区，
+              // 用户眼里等于没有开始按钮）。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: _buildButtons(state),
               ),
             ],
           );
@@ -390,6 +475,8 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    _buildTargetSiteRow(),
+                    const SizedBox(height: 10),
                     const Text(
                       '爬取模式',
                       style: TextStyle(
@@ -419,6 +506,53 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                 ),
         ),
       ),
+    );
+  }
+
+  /// 站点筛选框（用户令：在「爬取模式」前面）：对接影视
+  /// 站点列表——列表里有几个站就列几个，选中哪个站就以
+  /// 该站为爬取目标（引擎目标站参数在开始时随设置带下）。
+  Widget _buildTargetSiteRow() {
+    final selected = _selectedTarget;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text(
+          '目标站点',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+        ),
+        const SizedBox(height: 6),
+        DropdownButton<String>(
+          key: const ValueKey('whos-target-site'),
+          value: selected.id,
+          isExpanded: true,
+          items: [
+            for (final site in _targetSites)
+              DropdownMenuItem(
+                value: site.id,
+                child: Text(site.name, style: const TextStyle(fontSize: 13)),
+              ),
+          ],
+          onChanged: (id) {
+            if (id == null) return;
+            setState(() {
+              for (final site in _targetSites) {
+                if (site.id == id) {
+                  _settings.targetSiteId = site.id;
+                  _settings.targetSiteName = site.name;
+                  _settings.targetBaseUrl = site.baseUrl;
+                }
+              }
+            });
+          },
+        ),
+        if (selected.baseUrl.isEmpty)
+          const Text(
+            '这个站没登记网址，爬取时按 whos.tv 的地址走。',
+            style: TextStyle(fontSize: 12, color: Color(0xFF666666)),
+          ),
+      ],
     );
   }
 

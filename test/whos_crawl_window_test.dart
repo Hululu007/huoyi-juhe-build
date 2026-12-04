@@ -21,8 +21,12 @@ import 'package:fqapp/widgets/xp/xp_whos_crawl_window.dart';
 class HangingFetcher implements WhosSourceFetcher {
   final List<Completer<String?>> pending = [];
 
+  /// 收到过的取页 URL（验引擎目标站参数接没接上）。
+  final List<String> urls = [];
+
   @override
   Future<String?> fetch(String targetUrl, {required int minLength}) {
+    urls.add(targetUrl);
     final c = Completer<String?>();
     pending.add(c);
     return c.future;
@@ -104,15 +108,25 @@ void main() {
     }
   }
 
-  Future<void> pumpWindow(WidgetTester tester) async {
-    // 测试面按手机竖屏给（默认 800x600 装不下整窗，按钮会落屏外）。
+  Future<void> pumpWindow(
+    WidgetTester tester, {
+    Future<List<WhosCrawlTargetSite>> Function()? targetSitesLoader,
+  }) async {
+    // 测试面按手机竖屏给（设置区内容长，矮面下要滚动才看全）。
     tester.view.physicalSize = const Size(900, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Stack(children: [WhosCrawlWindowHost(service: service)]),
+          body: Stack(
+            children: [
+              WhosCrawlWindowHost(
+                service: service,
+                targetSitesLoader: targetSitesLoader,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -146,6 +160,107 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('whos-mode-actress')));
     await tester.pump();
     expect(find.byKey(const ValueKey('whos-actress-name')), findsOneWidget);
+  });
+
+  testWidgets('小窗面下开始按钮常驻可见可点（固定底栏，不靠滚动）', (
+    tester,
+  ) async {
+    // 不放大测试面：默认 800x600 就是真机小窗的情形——按钮
+    // 行在固定底栏里，不许再被滚动区挤出可视区。
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(children: [WhosCrawlWindowHost(service: service)]),
+        ),
+      ),
+    );
+    controller.show();
+    await tester.pump();
+    await pumpUntil(tester, () => find.text('整站全量').evaluate().isNotEmpty);
+
+    final startFinder = find.byKey(const ValueKey('whos-start'));
+    expect(startFinder, findsOneWidget);
+    final rect = tester.getRect(startFinder);
+    expect(rect.bottom, lessThanOrEqualTo(600));
+    expect(rect.top, greaterThanOrEqualTo(0));
+
+    // 不滚动、不用 ensureVisible，直接点中 → 引擎真启动。
+    await tester.tap(startFinder);
+    await pumpUntil(tester, () => service.state.value.running);
+    expect(service.state.value.running, isTrue);
+    expect(fetcher.urls, isNotEmpty);
+
+    // 收尾：取消＋放行挂起取页，服务收工。
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    fetcher.releaseAll();
+    await pumpUntil(tester, () => !service.state.value.running);
+  });
+
+  testWidgets('站点筛选框：条目数与站点清单一致、切换目标站后引擎按该站根取页', (
+    tester,
+  ) async {
+    await pumpWindow(
+      tester,
+      targetSitesLoader: () async => const [
+        WhosCrawlTargetSite.whosDefault,
+        WhosCrawlTargetSite(
+          id: 'site-a',
+          name: '站甲镜像',
+          baseUrl: 'http://mirror-a.example',
+        ),
+        WhosCrawlTargetSite(
+          id: 'site-b',
+          name: '站乙镜像',
+          baseUrl: 'http://mirror-b.example/sub',
+        ),
+      ],
+    );
+
+    final dropdown = find.byKey(const ValueKey('whos-target-site'));
+    expect(dropdown, findsOneWidget);
+    // 目标站点一排在爬取模式前面。
+    expect(
+      tester.getTopLeft(dropdown).dy,
+      lessThan(tester.getTopLeft(find.text('爬取模式')).dy),
+    );
+
+    // 打开下拉：条目集合与注入清单一致（3 条；下拉按钮
+    // 内部也持有条目副本，按 value 去重后断言集合）。
+    await tester.tap(dropdown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final itemValues = tester
+        .widgetList<DropdownMenuItem<String>>(
+          find.byType(DropdownMenuItem<String>),
+        )
+        .map((item) => item.value)
+        .toSet();
+    expect(itemValues, {'whos', 'site-a', 'site-b'});
+    expect(find.text('站甲镜像'), findsWidgets);
+    expect(find.text('站乙镜像'), findsWidgets);
+
+    // 选站乙 → 开始 → 引擎收到的取页 URL 以站乙的根开头。
+    await tester.tap(find.text('站乙镜像').last);
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('whos-start')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-start')));
+    await pumpUntil(tester, () => fetcher.urls.isNotEmpty);
+    expect(fetcher.urls.first, startsWith('http://mirror-b.example/sub/'));
+
+    // 设置里落字成站乙（下次打开窗还记得选了哪个站）。
+    final saved = await WhosCrawlSettings.load();
+    expect(saved.targetSiteId, 'site-b');
+    expect(saved.normalizedTargetBaseUrl, 'http://mirror-b.example/sub');
+
+    // 收尾。
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    fetcher.releaseAll();
+    await pumpUntil(tester, () => !service.state.value.running);
   });
 
   testWidgets('最小化缩成小条、点开还原回窗口', (tester) async {

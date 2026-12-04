@@ -167,10 +167,19 @@ class WhosCrawlService {
   /// 中文提示（断点都在，不丢页），不许无声地一直撞。
   static const networkAbortThreshold = 8;
 
-  static const noNetworkMessage =
-      '取不到页面：whos.tv 的页面要经 validator.nu 转取，当前连续多次失败'
-      '（多半是网络不通或没有梯子）。已爬的都存好了，网络恢复后点「继续爬取」'
-      '会从断点接着爬。';
+  /// 本轮目标站根（start 时按设置定下；默认 whos 本站，
+  /// 窗口站点筛选框选了镜像站就换成该站根拼路径）。
+  String _baseUrl = whosDefaultBaseUrl;
+
+  /// 目标站相对路径 → 完整 URL。
+  String _u(String path) => '$_baseUrl$path';
+
+  String _noNetworkMessage() {
+    final host = Uri.tryParse(_baseUrl)?.host ?? _baseUrl;
+    return '取不到页面：$host 的页面要经 validator.nu 转取，当前连续多次失败'
+        '（多半是网络不通或没有梯子）。已爬的都存好了，网络恢复后点「继续爬取」'
+        '会从断点接着爬。';
+  }
 
   void _log(String line) {
     final now = DateTime.now();
@@ -261,6 +270,7 @@ class WhosCrawlService {
   /// 拦下、不开爬（不许偷偷换地方存）。
   Future<void> start(WhosCrawlSettings settings) async {
     if (state.value.running) return;
+    _baseUrl = settings.normalizedTargetBaseUrl;
     await ensureInitialized();
     final saveDir = await WhosSavePath.resolveDir();
     final writableError = await WhosSavePath.validateWritable(saveDir);
@@ -301,7 +311,10 @@ class WhosCrawlService {
         clearMergeResult: true,
       ),
     );
-    _log('开始爬取（${_modeLabel(settings)}），保存到 $saveDir');
+    _log(
+      '开始爬取（${_modeLabel(settings)}），目标站：'
+      '${settings.targetSiteName}（$_baseUrl），保存到 $saveDir',
+    );
     unawaited(_foreground.start('正在爬取 whos 女优库'));
     try {
       await _run(settings, store, saveDir);
@@ -463,7 +476,7 @@ class WhosCrawlService {
     _setState(
       state.value.copyWith(
         runState: WhosCrawlRunState.failed,
-        error: noNetworkMessage,
+        error: _noNetworkMessage(),
       ),
     );
     _log('连续取页失败，判定网络/出口不通，已停下（断点保留）。');
@@ -644,7 +657,7 @@ class WhosCrawlService {
     final tasks = codes.toList()..sort();
     return _runPool(WhosCrawlPhase.detail, tasks, (code) async {
       final source = await _fetcher.fetch(
-        'https://whos.tv/videos/$code',
+        _u('/videos/$code'),
         minLength: 5000,
       );
       if (source == null) {
@@ -663,7 +676,7 @@ class WhosCrawlService {
     if (store.actressIndexTotalPages == null) {
       _phaseBegin(WhosCrawlPhase.actressIndex, 1);
       final source = await _fetcher.fetch(
-        'https://whos.tv/actresses',
+        _u('/actresses'),
         minLength: 5000,
       );
       if (source == null) {
@@ -696,8 +709,8 @@ class WhosCrawlService {
     return _runPool(WhosCrawlPhase.actressIndex, pages, (page) async {
       final source = await _fetcher.fetch(
         page <= 1
-            ? 'https://whos.tv/actresses'
-            : 'https://whos.tv/actresses/page-$page',
+            ? _u('/actresses')
+            : _u('/actresses/page-$page'),
         minLength: 5000,
       );
       if (source == null) {
@@ -775,8 +788,8 @@ class WhosCrawlService {
     return _runPool(WhosCrawlPhase.actressPages, tasks, (task) async {
       final encoded = Uri.encodeComponent(task.name);
       final url = task.page <= 1
-          ? 'https://whos.tv/actresses/$encoded'
-          : 'https://whos.tv/actresses/$encoded/page-${task.page}';
+          ? _u('/actresses/$encoded')
+          : _u('/actresses/$encoded/page-${task.page}');
       final source = await _fetcher.fetch(url, minLength: 5000);
       if (source == null) {
         _log('演员页 ${task.name} 第 ${task.page}/${task.pages} 页取页失败（${_failureText()}），不落标记');
@@ -810,7 +823,7 @@ class WhosCrawlService {
     if (doneCount > 0) _phaseTick(WhosCrawlPhase.ranking, doneCount);
     return _runPool(WhosCrawlPhase.ranking, tasks, (task) async {
       final source = await _fetcher.fetch(
-        'https://whos.tv/ranking/${task.sub}?period=${task.period}',
+        _u('/ranking/${task.sub}?period=${task.period}'),
         minLength: 5000,
       );
       if (source == null) {
@@ -1041,7 +1054,7 @@ class WhosCrawlService {
     for (final topic in topics) {
       if (_cancelled) return false;
       final detail = await _fetcher.fetch(
-        'https://whos.tv/topics/details/${topic.topicId}',
+        _u('/topics/details/${topic.topicId}'),
         minLength: 5000,
       );
       if (detail == null) {
@@ -1068,24 +1081,24 @@ class WhosCrawlService {
     };
   }
 
-  static String _videosUrl(int page) => page <= 1
-      ? 'https://whos.tv/videos'
-      : 'https://whos.tv/videos/page-$page';
+  String _videosUrl(int page) => page <= 1
+      ? _u('/videos')
+      : _u('/videos/page-$page');
 
-  static String _framesUrl(
+  String _framesUrl(
     ({String id, String slug, String label}) dim,
     int page,
   ) {
     var url = dim.slug.isEmpty
-        ? 'https://whos.tv/frames'
-        : 'https://whos.tv/frames/type-${dim.slug}';
+        ? _u('/frames')
+        : _u('/frames/type-${dim.slug}');
     if (page > 1) url += '/page-$page';
     if (dim.id.isNotEmpty) url += '?dim=${dim.id}';
     return url;
   }
 
-  static String _topicsUrl(String cat, int page) {
-    var url = 'https://whos.tv/topics';
+  String _topicsUrl(String cat, int page) {
+    var url = _u('/topics');
     if (cat.isNotEmpty) url += '/category/$cat';
     if (page > 1) url += '/page-$page';
     return url;
