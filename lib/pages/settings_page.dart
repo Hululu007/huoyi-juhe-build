@@ -36,7 +36,6 @@ import 'source_management_page.dart';
 import 'system_tts_settings_page.dart';
 import 'text_replacement_page.dart';
 import 'huoyi_settings_page.dart';
-import 'transform_pack_page.dart';
 import '../services/transform/transform_manager.dart';
 import '../services/transform/transform_runtime.dart';
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
@@ -281,14 +280,12 @@ class _SettingsPageBody extends StatelessWidget {
         pageBuilder: (_) => const CoreLibraryPage(),
         items: const [],
       ),
-      SettingsCategory(
-        icon: LucideIcons.wand_sparkles,
-        title: '变身包',
-        subtitle: '内核、界面、市场、设置与图标整套换形态',
-        pageBuilder: (_) =>
-            TransformPackPage(manager: TransformRuntime.instance.manager),
-        items: const [],
-      ),
+      // 「变身包」分类已摘（用户 2026-12-05 令：设置里面的
+      // 变身删掉）——TransformPackPage 整页与 main.dart 的
+      // 'transform' 路由一并摘除；存量变身态账面由
+      // TransformManager.restoreFromJournal 的回落守卫兜底
+      // （未登记包自动回落内置、不卡启动，12.22 摘 Moyi 时
+      // 已落的那套）。
       SettingsCategory(
         icon: LucideIcons.cpu,
         title: '服务',
@@ -315,8 +312,11 @@ class _SettingsPageBody extends StatelessWidget {
     ];
 
     if (transformed) {
+      // 锚点原是「变身包」分类（紧跟核心库），变身包已摘
+      // （2026-12-05），改锚核心库——插入位与原先同一点。
+      // 火蚁设置整段的去留归拆代码批。
       final transformIndex = categories.indexWhere(
-        (c) => c.title == '变身包',
+        (c) => c.title == '核心库',
       );
       categories.insert(transformIndex + 1, _huoyiCategory());
     }
@@ -347,7 +347,11 @@ class _SettingsPageBody extends StatelessWidget {
                       for (final cat in categories)
                         SizedBox(
                           width: cardWidth,
-                          height: 158,
+                          // 卡高 158→118（用户 2026-12-05 实报
+                          // 「框框太大了」）：卡内边距与图标砖在
+                          // SettingsCategoryCard 里同比例收小，
+                          // 12 类基本一屏看全、项数不丢。
+                          height: 118,
                           child: SettingsCategoryCard(
                             key: ValueKey('settings-category-${cat.title}'),
                             icon: cat.icon,

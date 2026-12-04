@@ -154,38 +154,41 @@ class SettingsCategoryCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(SettingsGroupCard.radius),
         semanticLabel: '$title，$subtitle',
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          // 紧凑版（用户 2026-12-05「框框太大了」）：内边距
+          // 14→10、图标砖 38→32、间距与字号同比例收小，配
+          // 设置页槽高 118——两列不变、条目一个不少。
+          padding: const EdgeInsets.all(10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
                   color: moyiSheetCardFill,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(icon, size: 20, color: moyiGold),
+                child: Icon(icon, size: 18, color: moyiGold),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 15,
+                  fontSize: 14,
                   height: 1.3,
                   fontWeight: FontWeight.w600,
                   color: Colors.white,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 3),
               Expanded(
                 child: Text(
                   subtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12.5,
-                    height: 1.4,
+                    fontSize: 12,
+                    height: 1.35,
                     color: moyiMutedOnDark,
                   ),
                 ),

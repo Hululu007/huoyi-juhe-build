@@ -223,13 +223,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     // 件五改版：首页分类入口是网格卡（SettingsCategoryCard），
-    // 不再是 SettingsRow 行；分类集合口径不变（内置 13 类）。
-    expect(find.byType(SettingsCategoryCard), findsNWidgets(13));
+    // 不再是 SettingsRow 行；分类集合口径不变（内置 12 类，
+    // 变身包已于 2026-12-05 按用户令摘除）。
+    expect(find.byType(SettingsCategoryCard), findsNWidgets(12));
     expect(find.text('火蚁设置'), findsNothing);
 
     manager.state.value = const TransformState(activePackId: 'huoyi');
     await tester.pumpAndSettle();
-    expect(find.byType(SettingsCategoryCard), findsNWidgets(14));
+    expect(find.byType(SettingsCategoryCard), findsNWidgets(13));
     expect(find.text('火蚁设置'), findsOneWidget);
   });
 

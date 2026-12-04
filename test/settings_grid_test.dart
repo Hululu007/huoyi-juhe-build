@@ -26,7 +26,7 @@ const _builtinCategories = [
   '书源',
   '数据',
   '核心库',
-  '变身包',
+  // '变身包' 已摘（用户 2026-12-05 令：设置里面的变身删掉）。
   '服务',
   '关于',
 ];
@@ -57,9 +57,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('分类卡齐全：内置态 13 卡、类名集合与改前一致', (tester) async {
+  testWidgets('分类卡齐全：内置态 12 卡、类名集合与改前一致', (tester) async {
     await pumpSettings(tester);
-    expect(find.byType(SettingsCategoryCard), findsNWidgets(13));
+    expect(find.byType(SettingsCategoryCard), findsNWidgets(12));
     expect(find.byType(Wrap), findsWidgets);
     for (final title in _builtinCategories) {
       expect(
@@ -84,7 +84,7 @@ void main() {
       // 分类页用的是自绘返回钮（HomeBackButton），走 Navigator 直接退。
       Navigator.of(tester.element(find.byType(SettingsCategoryPage))).pop();
       await tester.pumpAndSettle();
-      expect(find.byType(SettingsCategoryCard), findsNWidgets(13));
+      expect(find.byType(SettingsCategoryCard), findsNWidgets(12));
     }
 
     // 浅色＋手机面：外观＝主题模式/背景主题/底部导航管理（OLED 仅深色）。

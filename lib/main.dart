@@ -41,7 +41,6 @@ import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/transform/huoyi_desktop_home.dart';
 import 'pages/transform/xp_boot_screen.dart';
-import 'pages/transform_pack_page.dart';
 import 'services/transform/neon_theme.dart';
 import 'services/transform/pack_bottom_nav.dart';
 import 'services/transform/transform_runtime.dart';
@@ -966,13 +965,9 @@ class _RootShellState extends State<RootShell>
           context,
           MaterialPageRoute(builder: (_) => const SettingsPage()),
         );
-      case 'transform':
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => TransformPackPage(manager: _transform.manager),
-          ),
-        );
+      // 'transform' 路由已摘（用户 2026-12-05 令删设置里的
+      // 变身）：TransformPackPage 整页删除，火蚁桌面主页那颗
+      // 动作钮点了落默认无操作（其整段去留归拆代码批）。
       case 'market':
         final mine = _pageTabIds.indexOf('mine');
         if (desktop) {
