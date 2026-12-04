@@ -126,6 +126,9 @@ void main() {
     expect(source.protocol, LiveProtocol.list);
     expect(source.adult, true);
     expect(source.paginated, true);
-    expect(LiveSources.builtin.length, 28);
+    // 原生行只剩 2 条（内置片库＋哔哩哔哩）：原 26 个清单/平台
+    // 源已改由站点库供数（sqlSources、未导入时为空），28 是
+    // 迁移前的旧数，断言随现行登记表对齐。
+    expect(LiveSources.builtin.length, 2);
   });
 }
