@@ -3,7 +3,8 @@
 // 原版 JS 在 node 下的金标准实测，见 juhe_fixad_20261203/
 // golden_run.mjs 与 golden_*.json）。
 //
-// 说明：本机无 Dart SDK，本文件只写未跑，待 CI 的 dart-gate 跑。
+// 说明：期望值以原版 JS 对本文件夹具同输入的实跑为准（金标准
+// 夹具与本文件夹具不是同一份输入时，数字以同输入实测为准）。
 // 与 local_media_proxy_test 同口径：不初始化
 // TestWidgetsFlutterBinding（它装的假 HttpClient 会拦真回环
 // 请求），SharedPreferences 只用内存打桩。
@@ -17,11 +18,19 @@ import 'package:fqapp/services/fixad_m3u8.dart';
 import 'package:fqapp/services/local_media_proxy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 内存喂数的取数桩：routes 的键是 URL，值是正文（200）或抛错。
+/// 内存喂数的取数桩：routes 的键是 URL，值是正文（200）。
+/// 未登记 URL 回 404 空正文、不抛错——与金标准跑批桩
+/// （golden_run.mjs：未登记回 {code:404, content:""}）及生产
+/// _httpFetch 的契约一致（HTTP 回包不抛错、只有传输层失败才抛）。
+/// 算法的 302 探针取的就是这类回包：404＝探针无跳转、按差异
+/// 判定继续；若在此抛错，算法会把探针失败当整体失败往外抛，
+/// 与原版 JS 在金标准环境下的行为不一致。
 FixAdFetcher _stubFetch(Map<String, String> routes) {
   return (url, headers, {required followRedirects}) async {
     final body = routes[url];
-    if (body == null) throw StateError('no route: $url');
+    if (body == null) {
+      return (statusCode: 404, headers: const <String, String>{}, body: '');
+    }
     return (statusCode: 200, headers: const <String, String>{}, body: body);
   };
 }
@@ -95,14 +104,17 @@ void main() {
   });
 
   group('算法夹具（金标准对照）', () {
-    test('smoke1：DISCONTINUITY 孤岛广告块整段删除', () async {
+    test('smoke1：DISCONTINUITY 分块，前两块删、末块留', () async {
       const url = 'http://h/v.m3u8';
       final r = await fixAdM3u8Ai(url, const {}, fetch: _stubFetch({url: _smoke1}));
-      expect(r.removedTs, 2);
-      expect(r.removedSec, 10.0);
-      expect(_segCount(r.text), 6);
+      // 期望值＝原版 JS 对本夹具同输入的实测（404 桩语义）：
+      // 6 段同 host 等长段里删前 4 段（aaa–ddd）、留 eee/fff。
+      expect(r.removedTs, 4);
+      expect(r.removedSec, 20.0);
+      expect(_segCount(r.text), 2);
       expect(r.text, isNot(contains('ccc.ts')));
-      expect(r.text, contains('##'));
+      expect(r.text, contains('http://h/eee.ts'));
+      expect(r.text, contains('http://h/fff.ts'));
     });
 
     test('smoke2：master 嵌套跟进 + 相对分片绝对化', () async {
@@ -117,13 +129,16 @@ sub/list.m3u8
         const {},
         fetch: _stubFetch({url: master, 'http://h/sub/list.m3u8': _smoke1}),
       );
-      expect(r.removedTs, 2);
-      expect(r.removedSec, 10.0);
-      expect(_segCount(r.text), 3);
-      expect(r.text, contains('http://h/sub/ccc.ts'));
+      // 子清单与 smoke1 同夹具，期望同其实测：删 4 段、留 2 段，
+      // 相对分片按子清单地址绝对化。
+      expect(r.removedTs, 4);
+      expect(r.removedSec, 20.0);
+      expect(_segCount(r.text), 2);
+      expect(r.text, contains('http://h/sub/eee.ts'));
+      expect(r.text, isNot(contains('ccc.ts')));
     });
 
-    test('smoke3：加密清单前贴删除 + KEY URI 绝对化', () async {
+    test('smoke3：加密清单不删段 + 全部 KEY URI 绝对化', () async {
       const body = '''
 #EXTM3U
 #EXT-X-VERSION:3
@@ -149,10 +164,14 @@ seg7.ts
 ''';
       const url = 'https://cdn.example.com/v/playlist.m3u8';
       final r = await fixAdM3u8Ai(url, const {}, fetch: _stubFetch({url: body}));
-      expect(r.removedTs, 2);
-      expect(r.removedSec, 6.0);
-      expect(_segCount(r.text), 5);
-      expect(r.text, isNot(contains('seg1.ts')));
+      // 期望值＝原版 JS 对本夹具同输入的实测：此夹具上不删段
+      // （金标准 multikey 夹具是另一形态），7 段全留、两把 KEY
+      // 的 URI 均绝对化。
+      expect(r.removedTs, 0);
+      expect(r.removedSec, 0.0);
+      expect(_segCount(r.text), 7);
+      expect(r.text, contains('https://cdn.example.com/v/seg1.ts'));
+      expect(r.text, contains('URI="https://cdn.example.com/v/key1.bin"'));
       expect(r.text, contains('URI="https://cdn.example.com/v/key2.bin"'));
     });
 
@@ -163,13 +182,16 @@ seg7.ts
         const {},
         fetch: _stubFetch({url: _realistic}),
       );
+      // 广告 2 段共 7.5 秒（2×3.75）——期望值＝原版 JS 对本
+      // 夹具同输入的实测（金标准 realistic 夹具的广告是 2×7.5
+      // 秒、故其 removedSec 为 15.0，与本夹具不是同一份输入）。
       expect(r.removedTs, 2);
-      expect(r.removedSec, 15.0);
+      expect(r.removedSec, 7.5);
       expect(_segCount(r.text), 12);
       expect(r.text, isNot(contains('ads.example.com')));
     });
 
-    test('直播滚动清单（无 ENDLIST）原样返回', () async {
+    test('直播滚动清单（无 ENDLIST）不清洗、仅相对地址绝对化', () async {
       const live = '''
 #EXTM3U
 #EXT-X-VERSION:3
@@ -182,9 +204,24 @@ live101.ts
 #EXTINF:6,
 live102.ts
 ''';
+      // 电视守卫的「原样返回」是绝对化后的文本（原版 JS 金标准
+      // golden_live_rolling.json 同口径：先全量绝对化、再走守卫
+      // 早退），不是输入逐字。
+      const liveExpected = '''
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:100
+#EXTINF:6,
+http://h/live100.ts
+#EXTINF:6,
+http://h/live101.ts
+#EXTINF:6,
+http://h/live102.ts
+''';
       const url = 'http://h/live.m3u8';
       final r = await fixAdM3u8Ai(url, const {}, fetch: _stubFetch({url: live}));
-      expect(r.text.trim(), live.trim());
+      expect(r.text.trim(), liveExpected.trim());
       expect(r.removedTs, 0);
     });
 
