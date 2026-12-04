@@ -116,12 +116,16 @@ android {
         // --target-platform flag in CI keeps the build to arm64, and
         // scripts/verify_android_apk.py --abi rejects any unexpected
         // ABI in the APK.
-        // 鸿蒙影视：三架构通吃包（arm64 主流机 / armeabi-v7a 老机 / x86_64 模拟器）。
-        // 上游凡人只发 arm64 是因为 CI 只编一份 Rust；本树三个 ABI 的
-        // libfqapi_core.so 都编了，Chaquopy 也支持这三档。
+        // 鸿蒙影视（2026-12-04 构建门六定案，v3 的 755d909 同步回贴）：换底时
+        // 曾在此改成三架构通吃包，但发布流水线（构建步 --target-platform
+        // android-arm64、验收 verify_android_apk.py --abi arm64-v8a、资产名
+        // app-arm64-v8a）从头到尾是 arm64 单架构口径，两边矛盾使验收必挂。
+        // abiFilters 只留 arm64-v8a；后端脚本仍连编三目标（jniLibs 三份都在，
+        // 本地模拟器/老机调试不受影响），只是发布包不带另外两档。若日后要
+        // 恢复通吃包，先改流水线与验收口径再回改这里。
         ndk {
             abiFilters.clear()
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            abiFilters += listOf("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
