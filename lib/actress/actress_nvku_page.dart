@@ -346,6 +346,10 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   /// 建好后常驻、再切回来不再重跑。
   var _actressTabVisited = false;
 
+  /// 本地数据库页签同理（2026-12-04 本页内切换令）：第一次
+  /// 点到才建（建时才读挂载登记、开库），建好后常驻。
+  var _localDbVisited = false;
+
   /// 女优名单页报上来的左上角信息（2026-11-29 版式令）：
   /// 「演员库/人数 + 地球站点筛选」摆进本页搜索框那一行的
   /// 左侧，只在女优 tab 显示；名单页没建/已销毁时为空。
@@ -1161,7 +1165,10 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     // 女优页签（2026-11-21）：这条搜索框由演员列表页接管（同一个
     // controller，列表自己 debounce 搜索），这里不再拿它搜作品，
     // 免得把「首页」那套作品列表也一起刷一遍。
-    if (_tab == 1) {
+    // 本地数据库页签（2026-12-04）同理：它的列表是挂载库分类
+    // 浏览、没有文本搜索接管，提交不刷首页作品流，也别把
+    // _query 置非空——那会把功能行整行藏掉、人困在页签里。
+    if (_tab == 1 || _tab == 3) {
       setState(() {});
       return;
     }
@@ -1358,10 +1365,11 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
               // 唯一门面，顶部不再有按来源切换的入口。
               if (_query.isEmpty) _entranceRow(),
               Expanded(
-                // 进库不重载（内层）：三个页签用 IndexedStack 常驻，切走
+                // 进库不重载（内层）：四个页签用 IndexedStack 常驻，切走
                 // 再回来状态还在——女优列表页不再每次重跑 _bootstrap，
                 // 首页的滚动位置也保住。女优 tab 第一次点到时才建
-                // （_actressTabVisited），不提前跑它的开库流程。
+                // （_actressTabVisited），不提前跑它的开库流程；
+                // 本地数据库 tab 同理（_localDbVisited）。
                 child: IndexedStack(
                   index: _tab,
                   children: [
@@ -1370,6 +1378,9 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
                         ? _actressTab()
                         : const SizedBox.shrink(),
                     _favoriteTab(),
+                    _localDbVisited
+                        ? _localDbTab()
+                        : const SizedBox.shrink(),
                   ],
                 ),
               ),
@@ -1381,10 +1392,11 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   }
 
 
-  /// 底部三页签切换：点到女优 tab 时记下已访问（下次起常驻）。
+  /// 页签切换：点到女优/本地数据库 tab 时记下已访问（下次起常驻）。
   void _selectTab(int index) {
     setState(() {
       if (index == 1) _actressTabVisited = true;
+      if (index == 3) _localDbVisited = true;
       _tab = index;
     });
   }
@@ -1546,12 +1558,12 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
   }
 
   /// 快捷入口行（2026-11-26 照 AvPlay 首页入口排的摆法）：
-  /// 圆角方块（魔蚁卡片装饰）里图标在上、文字在下，一排五个：
-  /// 全部 / 女优 / 排行榜 / 本地数据库 / 收藏（「本地数据库」
-  /// 2026-12-04 与凡人同形态补齐：用户点名的「排行榜旁边那
-  /// 个本地数据库」，点开进独立本地数据库页）。AvPlay 那排第四个是「磁力」，
-  /// 我们没有磁力功能，不编——换成排行榜（与女优页签内工具栏
-  /// 奖杯钮打开的是同一个页）；「全部」回首页最新上架。
+  /// 圆角方块（魔蚁卡片装饰）里图标在上、文字在下，一排五件：
+  /// 全部 / 女优 / 排行榜 / 本地数据库 / 收藏。AvPlay 那排第
+  /// 四个是「磁力」，我们没有磁力功能，不编——换成排行榜（与
+  /// 女优页签内工具栏奖杯钮打开的是同一个页）；「全部」回首页
+  /// 最新上架。除排行榜是推页外其余四件都是本页内切页签：
+  /// 本地数据库 2026-12-04 起也改本页内切换（原是推独立页）。
   /// 2026-11-29 再缩小一档（用户令「框框还要缩小」）：内边
   /// 距 10→6、图标 23→20、图标与文字间隔 5→3、字号 12→11，
   /// 整框高约 65dp → 约 52dp。女优框的图标位改成排行榜前
@@ -1629,7 +1641,7 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
             keyName: 'nvku-entrance-local-db',
             iconSlot: iconOf(Icons.storage_rounded),
             label: '本地数据库',
-            onTap: _openLocalDb,
+            onTap: () => _selectTab(3),
           ),
           const SizedBox(width: 8),
           item(
@@ -1712,20 +1724,19 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     );
   }
 
-  /// 本地数据库（2026-12-03 用户令）：排行版旁边那颗入口——打开
-  /// 本机库页，女优主库状态 + 所有挂载的 .db 都列在里面（点开
-  /// 按分类浏览、能播）。挂载与导入仍在数据库管理页里做，本页
-  /// 只读呈现 + 直达入口。挂载打开档案（免重载）走同一本
-  /// MountedLibraryStore 账，本页同样受益。
-  void _openLocalDb() {
-    Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ActressLocalDbPage(
-          repository: widget.repository,
-          store: widget.store,
-        ),
-      ),
+  /// 本地数据库页签（2026-12-04 用户令改本页内切换）：排行
+  /// 榜旁边那颗入口不再跳页——把本机库页（ActressLocalDbPage）
+  /// 以内嵌形态当第四个页签摆进 IndexedStack，点入口只切
+  /// 下方列表成本地数据库的视频列表（已挂载库的分类条＋封
+  /// 面卡网格，点卡进挂载库详情页），点其他功能件切回去。
+  /// 挂载登记 key 随库代次走：管理页导入/换库回来代次 +1，
+  /// 本页签重建重读（与女优页签同一本账）。
+  Widget _localDbTab() {
+    return ActressLocalDbPage(
+      key: ValueKey('nvku-local-db-$_dbEpoch'),
+      embedded: true,
+      repository: widget.repository,
+      store: widget.store,
     );
   }
 
