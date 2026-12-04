@@ -156,6 +156,13 @@ Future<String?> showSiteGridDialog({
   /// 导入一个视频站就会出现在这里，两个调用点不再覆盖短提示。
   String emptyImportHint = '导入区还没有站，去「站源管理」导入一个',
 
+  /// 导入区的显示名（用户 2026-12-04 定版）：影视/片库口径
+  /// 里市场安装、配置导入、本地文件导入、站点库导入在代码
+  /// 里同属这一区、拆不开，影视侧调用点传「成人观影区」
+  /// 整区改名；其余调用点（阅读区/短剧选择器）不传、保持
+  /// 默认「导入区」。
+  String importZoneLabel = '导入区',
+
   /// 内置区为空且非搜索态时显示的整句（调用方在站点库装载
   /// 失败时传中文原因，见 SiteLibraryService.
   /// bundledLoadFailureHintZh）：失败直接上屏，用户截图即可
@@ -190,6 +197,7 @@ Future<String?> showSiteGridDialog({
         onImport: onImport,
         focusSiteId: focusSiteId,
         emptyImportHint: emptyImportHint,
+        importZoneLabel: importZoneLabel,
         builtinEmptyHint: builtinEmptyHint,
         maxHeight: screenHeight * 0.6,
         thumbCache: thumbCache,
@@ -212,6 +220,7 @@ class SiteGridDialog extends StatefulWidget {
     this.onImport,
     this.focusSiteId,
     this.emptyImportHint = '导入区还没有站，去「站源管理」导入一个',
+    this.importZoneLabel = '导入区',
     this.builtinEmptyHint,
     this.maxHeight = 500,
     this.thumbCache,
@@ -232,6 +241,9 @@ class SiteGridDialog extends StatefulWidget {
   /// 滚动定位目标站 id（见 [showSiteGridDialog] 同名参数）。
   final String? focusSiteId;
   final String emptyImportHint;
+
+  /// 导入区显示名（见 [showSiteGridDialog] 同名参数）。
+  final String importZoneLabel;
 
   /// 内置区为空且非搜索态时显示的整句（见 [showSiteGridDialog]
   /// 同名参数）；null 时用默认空态文案。
@@ -278,18 +290,35 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
       ? const [SiteGridZone.builtin, SiteGridZone.import, SiteGridZone.plugin]
       : const [SiteGridZone.builtin, SiteGridZone.import];
 
+  /// 实际渲染的区（用户 2026-12-04 定版：内置区为空就不
+  /// 显示）：内置区条目数为 0 时不进区签栏；导入区/插件区
+  /// 照旧常驻（空态文案在区内指路）。
+  List<SiteGridZone> get _shownZones => [
+    for (final zone in _zones)
+      if (zone != SiteGridZone.builtin ||
+          _zoneEntriesOf(SiteGridZone.builtin).isNotEmpty)
+        zone,
+  ];
+
+  /// 当前有效区：选中区被隐藏了（内置区删空/本来就空）就
+  /// 钳到第一个可见区，不许停在不存在的页签上。
+  SiteGridZone get _effectiveZone {
+    final current = _zones[_zoneIndex];
+    final shown = _shownZones;
+    return shown.contains(current) ? current : shown.first;
+  }
+
   /// 插件仓库：注入缝优先，否则用登记表的共用实例。
   IdjPluginStore get _pluginStore =>
       widget.pluginStore ?? SourceRegistry.instance.idjStore;
 
-  SiteGridZone get _currentZone => _zones[_zoneIndex];
+  SiteGridZone get _currentZone => _effectiveZone;
 
-  List<SiteGridEntry> _zoneEntries(int zone) => [
+  List<SiteGridEntry> _zoneEntriesOf(SiteGridZone zone) => [
     for (final entry in _entries)
-      if (entry.zone == _zones[zone]) entry,
+      if (entry.zone == zone) entry,
   ];
 
-  int _zoneEntryCount(int zone) => _zoneEntries(zone).length;
 
   @override
   void initState() {
@@ -335,6 +364,15 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     if (index == _zoneIndex || index < 0 || index >= _zones.length) return;
     _flipDirection = index > _zoneIndex ? 1 : -1;
     setState(() => _zoneIndex = index);
+  }
+
+  /// 左右滑切区：在可见区之间挪一格（隐藏的内置区不占步）。
+  void _swipeZone(int delta) {
+    final shown = _shownZones;
+    final at = shown.indexOf(_effectiveZone);
+    final next = at + delta;
+    if (at < 0 || next < 0 || next >= shown.length) return;
+    _setZone(_zones.indexOf(shown[next]));
   }
 
   /// 按插件仓库的已装清单重算插件区条目（保留调用方给的分组，
@@ -385,7 +423,11 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
         key: const ValueKey('site-grid-delete-confirm'),
         backgroundColor: moyiSheetFill,
         title: Text(
-          isImport ? '删除导入站' : '隐藏内置站',
+          isImport
+              ? (widget.importZoneLabel == '导入区'
+                    ? '删除导入站'
+                    : '删除${widget.importZoneLabel}站')
+              : '隐藏内置站',
           style: const TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -435,7 +477,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     const selectedColor = moyiCyan;
     final searching = _query.isNotEmpty;
     // 搜索只过滤活动区内的站，不跨区拉别的区的站进来。
-    final zoneEntries = _zoneEntries(_zoneIndex);
+    final zoneEntries = _zoneEntriesOf(_effectiveZone);
     final filtered = searching
         ? zoneEntries
               .where(
@@ -551,9 +593,9 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
                   onHorizontalDragEnd: (details) {
                     final velocity = details.primaryVelocity ?? 0;
                     if (velocity < -80) {
-                      _setZone(_zoneIndex + 1);
+                      _swipeZone(1);
                     } else if (velocity > 80) {
-                      _setZone(_zoneIndex - 1);
+                      _swipeZone(-1);
                     }
                   },
                   child: AnimatedSwitcher(
@@ -571,7 +613,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
                       child: child,
                     ),
                     child: KeyedSubtree(
-                      key: ValueKey('site-grid-zone-$_zoneIndex'),
+                      key: ValueKey('site-grid-zone-body-${_effectiveZone.name}'),
                       child: _currentZone == SiteGridZone.plugin
                           ? _pluginZoneBody(
                               filtered,
@@ -598,21 +640,28 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
 
   /// 区签栏：内置区 / 导入区（启用插件区时加插件区，带站数），
   /// 在翻页区外面——翻页时区签与搜索框都不动，只有下面的列表翻。
+  /// 内置区为空时不渲染其页签（见 [_shownZones]）；导入区
+  /// 的显示名走 [SiteGridDialog.importZoneLabel]（影视口径
+  /// 传「成人观影区」，默认「导入区」）。
   Widget _zoneTabs() {
-    const keys = [
-      'site-grid-zone-builtin',
-      'site-grid-zone-import',
-      'site-grid-zone-plugin',
-    ];
-    Widget tab(int index) {
-      final zone = _zones[index];
-      final selected = _zoneIndex == index;
-      final count = _zoneEntryCount(index);
+    const keys = {
+      SiteGridZone.builtin: 'site-grid-zone-builtin',
+      SiteGridZone.import: 'site-grid-zone-import',
+      SiteGridZone.plugin: 'site-grid-zone-plugin',
+    };
+    final shown = _shownZones;
+    final effective = _effectiveZone;
+    Widget tab(SiteGridZone zone) {
+      final selected = zone == effective;
+      final count = _zoneEntriesOf(zone).length;
+      final label = zone == SiteGridZone.import
+          ? widget.importZoneLabel
+          : zone.label;
       return Expanded(
         child: InkWell(
-          key: ValueKey(keys[index]),
+          key: ValueKey(keys[zone]!),
           borderRadius: BorderRadius.circular(10),
-          onTap: () => _setZone(index),
+          onTap: () => _setZone(_zones.indexOf(zone)),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
@@ -621,7 +670,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
             ),
             alignment: Alignment.center,
             child: Text(
-              '${zone.label}（$count）',
+              '$label（$count）',
               style: TextStyle(
                 fontSize: 13,
                 color: selected ? Colors.white : moyiBodyOnDark,
@@ -635,9 +684,9 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
 
     return Row(
       children: [
-        for (var i = 0; i < _zones.length; i++) ...[
+        for (var i = 0; i < shown.length; i++) ...[
           if (i > 0) const SizedBox(width: 8),
-          tab(i),
+          tab(shown[i]),
         ],
       ],
     );
@@ -653,9 +702,9 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     if (filtered.isEmpty) {
       final emptyText = searching
           ? '没有匹配的站点'
-          : _zones[_zoneIndex] == SiteGridZone.import
+          : _effectiveZone == SiteGridZone.import
           ? widget.emptyImportHint
-          : _zones[_zoneIndex] == SiteGridZone.builtin &&
+          : _effectiveZone == SiteGridZone.builtin &&
                 widget.builtinEmptyHint != null
           ? widget.builtinEmptyHint!
           : '没有匹配的站点';

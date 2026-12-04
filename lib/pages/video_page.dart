@@ -567,6 +567,10 @@ class _VideoPageState extends State<VideoPage> {
       initialZone: initialZone,
       focusSiteId: landing?.id,
       builtinEmptyHint: loadFailureHint,
+      // 分区口径（用户 2026-12-04 定版）：影视口径里导入区
+      // 改名「成人观影区」；内置区为空时弹窗自动不显示页签。
+      importZoneLabel: '成人观影区',
+      emptyImportHint: '成人观影区还没有站，去「站源管理」导入一个',
       enablePluginZone: true,
       onDeleteSite: deleteSiteGridEntry,
       onImport: _importSitesThenReopenVideoSwitcher,

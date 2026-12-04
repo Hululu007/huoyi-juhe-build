@@ -44,11 +44,13 @@ class _Host extends StatefulWidget {
     this.entries = _entries,
     this.initialZone = SiteGridZone.builtin,
     this.onDeleteSite,
+    this.importZoneLabel,
   });
 
   final List<SiteGridEntry> entries;
   final SiteGridZone initialZone;
   final Future<bool> Function(SiteGridEntry entry)? onDeleteSite;
+  final String? importZoneLabel;
 
   @override
   State<_Host> createState() => _HostState();
@@ -74,6 +76,8 @@ class _HostState extends State<_Host> {
                   sites: widget.entries,
                   initialZone: widget.initialZone,
                   onDeleteSite: widget.onDeleteSite,
+                  importZoneLabel:
+                      widget.importZoneLabel ?? '导入区',
                 );
                 setState(() => picked = result);
               },
@@ -303,6 +307,86 @@ void main() {
       expect(find.byKey(const ValueKey('site-grid-dialog')), findsNothing);
       final state = tester.state<_HostState>(find.byType(_Host));
       expect(state.picked, 'b-mid');
+    });
+  });
+
+  group('分区口径（2026-12-04 定版）', () {
+    testWidgets('内置区为空：不渲染内置区页签，弹窗直接落在导入区', (
+      tester,
+    ) async {
+      const onlyImport = <SiteGridEntry>[
+        (
+          id: 'i-drama',
+          name: '导入短剧站',
+          zone: SiteGridZone.import,
+          group: SiteGridGroup.shortDrama,
+        ),
+        (
+          id: 'i-video',
+          name: '导入影视站',
+          zone: SiteGridZone.import,
+          group: SiteGridGroup.video,
+        ),
+      ];
+      await _pumpHost(tester, const _Host(entries: onlyImport));
+      await _openDialog(tester);
+
+      expect(
+        find.byKey(const ValueKey('site-grid-zone-builtin')),
+        findsNothing,
+      );
+      expect(find.textContaining('内置区'), findsNothing);
+      expect(find.text('导入区（2）'), findsOneWidget);
+      // 没点任何页签，导入区的站直接可见（有效区钳到导入区）。
+      expect(find.text('导入影视站'), findsOneWidget);
+      expect(find.text('导入短剧站'), findsOneWidget);
+    });
+
+    testWidgets('内置区删到空：页签消失、当前区自动落到导入区', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        _Host(onDeleteSite: (entry) async => true),
+      );
+      await _openDialog(tester);
+      expect(find.text('内置区（3）'), findsOneWidget);
+
+      // 逐个隐藏内置站；删到最后一个时页签与区一起消失。
+      for (final name in ['红果短剧', '内置影视', '午夜内置']) {
+        await tester.longPress(find.text(name));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('site-grid-delete-confirm-ok')),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.byKey(const ValueKey('site-grid-zone-builtin')),
+        findsNothing,
+      );
+      expect(find.text('导入区（2）'), findsOneWidget);
+      expect(find.text('导入影视站'), findsOneWidget);
+    });
+
+    testWidgets('影视口径：导入区页签与删确认都叫成人观影区', (tester) async {
+      await _pumpHost(
+        tester,
+        _Host(
+          importZoneLabel: '成人观影区',
+          initialZone: SiteGridZone.import,
+          onDeleteSite: (entry) async => true,
+        ),
+      );
+      await _openDialog(tester);
+
+      expect(find.text('成人观影区（2）'), findsOneWidget);
+      expect(find.text('导入区（2）'), findsNothing);
+      expect(find.text('内置区（3）'), findsOneWidget);
+
+      await tester.longPress(find.text('导入影视站'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除成人观影区站'), findsOneWidget);
     });
   });
 
