@@ -17,6 +17,10 @@ class FakeGateway implements TransformCoreGateway {
   bool failStage = false;
   StagedKernel? lastStaged;
 
+  /// findManagedKernel 的返回值：测试置一颗「已在账本里」
+  /// 的芯文件，验编排层不传 kernelFile 时能自动接上。
+  File? managedKernel;
+
   @override
   Future<CoreAttribution> verifyKernel(
     File file,
@@ -44,6 +48,12 @@ class FakeGateway implements TransformCoreGateway {
         attribution: '火蚁（FFI 芯）',
       ),
     );
+  }
+
+  @override
+  Future<File?> findManagedKernel(TransformKernelSpec spec) async {
+    calls.add('find');
+    return managedKernel;
   }
 
   @override
@@ -145,17 +155,73 @@ void main() {
     expect(huoyiSnapshot['themeKey'], 'huoyi_custom');
   });
 
-  test('图标切换失败：整单回滚，账面仍是内置、市场与设置不切', () async {
+  test('图标切换失败：降级不回滚（2026-12-04 件三定版），其余段照切、账面如实记原别名', () async {
     icons.fail = true;
-    await expectLater(
-      manager.applyPack(huoyiPackManifest),
-      throwsA(isA<TransformIconException>()),
+    final result = await manager.applyPack(huoyiPackManifest);
+
+    // 变身完成：设置/市场都切了，状态是火蚁。
+    expect(manager.currentState.isTransformed, isTrue);
+    expect(manager.currentState.activePackId, 'huoyi');
+    expect(market.ownerPackId, 'huoyi');
+    expect(settings.activeNamespace, 'huoyi');
+    // 图标段如实报没切过去＋原因进 notices（页面据此上屏）。
+    expect(result.iconSwitched, isFalse);
+    expect(
+      result.notices.any((n) => n.contains('图标') && n.contains('系统拒绝')),
+      isTrue,
     );
+    // 账本如实记原别名，不许假装切了。
+    final journal =
+        jsonDecode(
+              await File(
+                '${root.path}/transform/transform_state.json',
+              ).readAsString(),
+            )
+            as Map<String, dynamic>;
+    expect(journal['activePackId'], 'huoyi');
+    expect(journal['iconAlias'], 'IconDefaultAlias');
+    expect(icons.current, 'IconDefaultAlias');
+  });
+
+  test('没传芯文件：账本里有在位芯就自动接上暂存', () async {
+    gateway.managedKernel = File('${root.path}/libmoyi_core.so')
+      ..writeAsBytesSync([7, 7]);
+    final result = await manager.applyPack(huoyiPackManifest);
+
+    expect(gateway.calls, containsAllInOrder(['find', 'stage']));
+    expect(result.kernelPendingRestart, isTrue);
+    expect(result.stagedKernel?.fileName, 'libmoyi_core.so');
+    expect(result.notices.any((n) => n.contains('已在核心库找到')), isTrue);
+  });
+
+  test('芯不在本机：变身照常完成，缺芯原因进 notices、内核段不暂存', () async {
+    final result = await manager.applyPack(huoyiPackManifest);
+
+    expect(gateway.calls, ['find']);
+    expect(result.stagedKernel, isNull);
+    expect(result.kernelPendingRestart, isFalse);
+    expect(manager.currentState.isTransformed, isTrue);
+    expect(
+      result.notices.any(
+        (n) => n.contains('libmoyi_core.so') && n.contains('不在本机'),
+      ),
+      isTrue,
+    );
+  });
+
+  test('恢复内置时图标切不回：恢复照常完成、账面如实记原别名、原因进 notices', () async {
+    await manager.applyPack(huoyiPackManifest);
+    expect(icons.current, 'IconHuoyiAlias');
+    icons.fail = true;
+
+    final result = await manager.restoreBuiltin();
+
     expect(manager.currentState.isTransformed, isFalse);
-    expect(market.ownerPackId, 'builtin');
     expect(settings.activeNamespace, 'builtin');
-    final journalFile = File('${root.path}/transform/transform_state.json');
-    expect(await journalFile.exists(), isFalse);
+    expect(market.ownerPackId, 'builtin');
+    expect(result.notices.any((n) => n.contains('图标')), isTrue);
+    // 图标没切回去，账面就记还挂着的火蚁别名，不许写假账。
+    expect(manager.currentState.iconAlias, 'IconHuoyiAlias');
   });
 
   test('内核对拍失败：不切任何面', () async {

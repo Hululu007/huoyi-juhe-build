@@ -61,6 +61,12 @@ abstract class TransformCoreGateway {
   /// 对拍＋入账：验妥后把芯文件交给核心账本受管，等下个进程生效。
   Future<StagedKernel> stageKernel(File file, TransformKernelSpec spec);
 
+  /// 查这颗芯在不在核心账本的受管目录里（市场装芯、核心库
+  /// 导入落的都是账本受管文件）：在位回文件，不在位回 null。
+  /// 查询本身出错也回 null——「查不到」不许演成变身失败，
+  /// 缺芯提示由编排层统一出。
+  Future<File?> findManagedKernel(TransformKernelSpec spec);
+
   /// 清暂存（恢复内置时调用）：选芯回滚归核心账本。
   Future<void> clearStagedKernel();
 }
@@ -154,6 +160,16 @@ class LocalTransformCoreGateway implements TransformCoreGateway {
       );
     } on CoreLibraryImportException catch (error) {
       throw _mapImportFailure(error);
+    }
+  }
+
+  @override
+  Future<File?> findManagedKernel(TransformKernelSpec spec) async {
+    try {
+      final file = await _manager.managedCoreFile(spec.libraryFileName);
+      return await file.exists() ? file : null;
+    } catch (_) {
+      return null;
     }
   }
 

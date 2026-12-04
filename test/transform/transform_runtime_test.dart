@@ -35,6 +35,9 @@ class _FakeGateway implements TransformCoreGateway {
   );
 
   @override
+  Future<File?> findManagedKernel(TransformKernelSpec spec) async => null;
+
+  @override
   Future<void> clearStagedKernel() async {}
 }
 
