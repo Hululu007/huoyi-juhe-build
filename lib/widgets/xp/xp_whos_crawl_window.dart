@@ -467,6 +467,13 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                 child: _buildButtons(state),
               ),
+              // 进度区同样固定在按钮行下方、不进滚动区（用户
+              // 2026-12-05 实报：旧布局把进度与日志排在长长的
+              // 设置表单下面，爬起来全被挤出可视区看不见）。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                child: _buildProgressZone(state),
+              ),
               Flexible(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -474,11 +481,15 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _buildSettingsZone(running),
+                      // 爬取中设置本来就锁定不可改：整块表单收起
+                      // 成一行摘要，把可视区让给日志；停下后表单
+                      // 原样回来（输入框控制器都在状态里、值不丢）。
+                      if (running)
+                        _buildRunningSummary()
+                      else
+                        _buildSettingsZone(running),
                       const SizedBox(height: 10),
-                      _buildProgressZone(state),
-                      const SizedBox(height: 10),
-                      _buildLogBox(),
+                      _buildLogBox(height: running ? 250 : 170),
                     ],
                   ),
                 ),
@@ -1071,9 +1082,28 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
   // 下半部：日志框（内嵌白底、黑字、一行一条、自动滚到底）
   // ---------------------------------------------------------------------
 
-  Widget _buildLogBox() {
+  /// 爬取中设置表单收起后的一行摘要：目标站＋模式＋并发数，
+  /// 让用户知道这轮在按什么爬，设置本体停下后回来再改。
+  Widget _buildRunningSummary() {
+    final modeLabel = switch (_settings.mode) {
+      WhosCrawlMode.full => '整站全量',
+      WhosCrawlMode.category => '按分类',
+      WhosCrawlMode.actress => '按女优',
+    };
+    return XpInsetPanel(
+      child: Text(
+        '正在爬取：${_selectedTarget.name} · $modeLabel · '
+        '并发 ${_settings.effectiveThreadCount} 线程'
+        '（设置已锁定，停下后可改）',
+        style: const TextStyle(fontSize: 12.5),
+      ),
+    );
+  }
+
+  Widget _buildLogBox({double height = 170}) {
     return Container(
-      height: 170,
+      key: const ValueKey('whos-log-box'),
+      height: height,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border.all(color: const Color(0xFF7A766A)),
@@ -1114,7 +1144,6 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
   }
 
   Widget _buildButtons(WhosCrawlState state) {
-    final controller = WhosCrawlWindowController.instance;
     return Row(
       children: [
         if (state.running) ...[
@@ -1146,14 +1175,9 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
               onTap: () => unawaited(_confirmClearWork()),
             ),
         ],
-        const Spacer(),
-        XpSilverButton(
-          label: '最小化',
-          width: 84,
-          onTap: controller.minimize,
-        ),
-        const SizedBox(width: 10),
-        XpSilverButton(label: '关闭', width: 84, onTap: controller.hide),
+        // 最小化/关闭不在按钮行再放文字钮：标题栏自带
+        // — / ✕（whos-minimize / whos-close），用户 2026-12-05
+        // 点名重复设计，只留标题栏那套。
       ],
     );
   }

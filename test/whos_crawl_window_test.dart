@@ -344,12 +344,11 @@ void main() {
     await pumpUntil(tester, () => service.state.value.running);
     expect(service.state.value.running, isTrue);
 
-    // 设置区被 AbsorbPointer 锁住。
+    // 设置区收起成摘要（2026-12-05 改版：爬取中整块表单
+    // 不在树里，比置灰锁更彻底；摘要报这轮的爬法）。
     await tester.pump();
-    final settingsAbsorb = tester
-        .widgetList<AbsorbPointer>(find.byType(AbsorbPointer))
-        .where((w) => w.absorbing);
-    expect(settingsAbsorb, isNotEmpty);
+    expect(find.text('整站全量'), findsNothing);
+    expect(find.textContaining('正在爬取：'), findsOneWidget);
 
     // 关窗：窗口没了，服务还在跑（任务与窗口脱钩）。
     controller.hide();
@@ -369,10 +368,49 @@ void main() {
     expect(service.state.value.running, isFalse);
     expect(service.state.value.runState, WhosCrawlRunState.cancelled);
     await tester.pump();
-    final stillLocked = tester
-        .widgetList<AbsorbPointer>(find.byType(AbsorbPointer))
-        .where((w) => w.absorbing);
-    expect(stillLocked, isEmpty);
+    // 表单原样回来（模式钮复现）、开始钮在位。
+    expect(find.text('整站全量'), findsOneWidget);
     expect(find.byKey(const ValueKey('whos-start')), findsOneWidget);
+  });
+
+  testWidgets('小窗面爬取中：进度与日志不用滚动就可见、按钮行无重复窗钮', (
+    tester,
+  ) async {
+    // 默认 800x600 小窗面（真机情形），不用 pumpWindow 的大面。
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(children: [WhosCrawlWindowHost(service: service)]),
+        ),
+      ),
+    );
+    controller.show();
+    await tester.pump();
+    await pumpUntil(tester, () => find.text('整站全量').evaluate().isNotEmpty);
+
+    // 按钮行里没有文字版「最小化/关闭」（与标题栏 — / ✕ 重复，
+    // 用户 2026-12-05 点名删）；标题栏那套还在。
+    expect(find.text('最小化'), findsNothing);
+    expect(find.text('关闭'), findsNothing);
+    expect(find.byKey(const ValueKey('whos-minimize')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whos-close')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('whos-start')));
+    await pumpUntil(tester, () => service.state.value.running);
+    await tester.pump();
+
+    // 进度行（固定区）与日志框都在可视区内（矩形与窗面相交）。
+    final surface = tester.view.physicalSize / tester.view.devicePixelRatio;
+    final progressRect = tester.getRect(find.textContaining('已爬'));
+    expect(progressRect.top, lessThan(surface.height));
+    expect(progressRect.bottom, lessThanOrEqualTo(surface.height));
+    final logRect = tester.getRect(find.byKey(const ValueKey('whos-log-box')));
+    expect(logRect.top, lessThan(surface.height));
+
+    // 收尾：取消 + 放行挂起取页。
+    await tester.tap(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    fetcher.releaseAll();
+    await pumpUntil(tester, () => !service.state.value.running);
   });
 }
