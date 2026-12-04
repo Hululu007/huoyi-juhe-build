@@ -316,7 +316,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   /// 核心点装：进度窗与插件安装同形态；导入成功后给「立即重启
   /// 生效 / 下次打开时生效」二选一（与设置-核心库页同口径）——
   /// 核心只在新进程里顶班，装完不重启等于还没换上。
-  Future<void> _installCore(MarketCoreEntry entry) async {
+  Future<void> _installSharedCore(MarketCoreEntry entry) async {
     final busyKey = 'core:${entry.pluginId}';
     if (_busyId.isNotEmpty) return;
     setState(() => _busyId = busyKey);
@@ -544,7 +544,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
                     fontSize: 11,
                     onTap: isCurrent
                         ? () => _showCoreImported(entry)
-                        : () => unawaited(_installCore(entry)),
+                        : () => unawaited(_installSharedCore(entry)),
                   ),
               ],
             ),
