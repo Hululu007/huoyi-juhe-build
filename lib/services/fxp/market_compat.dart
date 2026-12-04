@@ -11,8 +11,10 @@
 ///   第一批（DS-1/2/3）落地后按形态分：真·独立 APK（apk/app，
 ///   走系统安装器）、直播配置 JSON（live/app，落本树直播订阅）、
 ///   游戏资源包（source 中 nes-games/j2me-games 两条，解压落
-///   dsplayer 游戏目录）为绿点；其余 DS 形态（引擎/服务/运行时/
-///   源码库包）本应用没有对应运行时，红点，原因按形态给；
+///   dsplayer 游戏目录）、Python 二进制运行时（import 中
+///   python 一条，解压消费 + 独立进程执行 + pip 依赖管理）为
+///   绿点；其余 DS 形态（引擎/服务/其余运行时/源码库包）本应用
+///   没有对应运行时，红点，原因按形态给；
 ///   platforms 只有 win32 的一律红点（平台原因优先）。
 /// - FXPK 包（format=fxp1 / .exe）：形态看 pluginId 的结构段
 ///   （一站一包口径 `com.fanren.plugin.<形态>.<canon>`，见
@@ -144,6 +146,13 @@ MarketCompatVerdict classifyMarketCompat({
       'apk' when pluginId == 'py-legacy' =>
         const MarketCompatVerdict.unsupported(
             '这是鸿蒙旧版 Python 引擎的回滚备用包，鸿蒙影视的 Python 引擎已内置，用不上'),
+      // DS 的 Python 爬虫引擎 APK：1.2.2 起绑定时校验调用方包名
+      // （只认鸿蒙本体），装进鸿蒙影视也绑不上，是身份锁不是缺
+      // 宿主；鸿蒙影视的 py 站走内置 Chaquopy 引擎，独立进程的
+      // 运行时走 import 的「Python 运行时」条目（已翻绿）。
+      'apk' when pluginId == 'py' || pluginId == 'py-arm32' =>
+        const MarketCompatVerdict.unsupported(
+            '这是鸿蒙的 Python 爬虫引擎包，绑定时只认鸿蒙本体，鸿蒙影视装上也用不了；鸿蒙影视的 Python 引擎已内置，独立进程版在「Python 运行时」条目里'),
       'apk' => const MarketCompatVerdict.unsupported(
           '这是鸿蒙的引擎插件包，要装进鸿蒙本体才有用，鸿蒙影视用不了'),
       // 直播配置 JSON：落本树直播订阅，装完直播区可见。
@@ -165,6 +174,12 @@ MarketCompatVerdict classifyMarketCompat({
             '这是鸿蒙 JS 引擎的库包，鸿蒙影视的 JS 引擎没有这套库协议，装不了'),
       'source' => const MarketCompatVerdict.unsupported(
           '这是鸿蒙的源包，鸿蒙影视没有对应的加载入口'),
+      // DS 二进制运行时：python 一条已建消费端（解压消费 + 独立
+      // 进程执行桥 + pip 依赖管理，见 ds_python_runtime.dart），
+      // 逐条圈定翻绿；其余运行时（nodejs/php/proot…）还没有对口
+      // 的执行面，保持红点给实情。
+      'import' when pluginId == 'python' =>
+        const MarketCompatVerdict.universal(),
       'import' => const MarketCompatVerdict.unsupported(
           '这是鸿蒙的运行时组件，鸿蒙影视没有对应的插件运行时'),
       'server' => const MarketCompatVerdict.unsupported(

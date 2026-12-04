@@ -7,7 +7,10 @@ import 'package:flutter/foundation.dart';
 import '../../services/core_library_binary.dart';
 import '../../services/core_library_manager.dart';
 import '../../services/core_market.dart';
+import '../../services/fxp/ds_python_runtime.dart';
+import '../../services/fxp/ds_runtime.dart' show kSpiderDependencyBundle;
 import '../../services/fxp/market_core.dart';
+import '../../services/runtime_exec.dart' show RuntimeExecResult;
 import '../../services/fxp/plugin_market_store.dart';
 import '../xp/xp_window_kit.dart';
 
@@ -665,6 +668,9 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     }
     if (entry.entryType == 'source') {
       return '确定卸载「${entry.name}」？落盘的游戏文件会一起删掉。';
+    }
+    if (entry.entryType == 'import') {
+      return '确定卸载「${entry.name}」？运行时文件和用依赖管理装过的包会一起清掉。';
     }
     return '确定卸载「${entry.name}」？它带进来的站点会一起移除。';
   }
@@ -1755,6 +1761,29 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
                         style:
                             const TextStyle(fontSize: 10, color: Colors.white30),
                       ),
+                      // DS Python 运行时（独立进程版）：DS 同款
+                      // 「依赖管理」入口——pip 装/卸 + 一键装九件套，
+                      // 走 DsPythonRuntime，与内置引擎分开标注。
+                      if (entry.entryType == 'import' &&
+                          entry.pluginId == DsPythonRuntime.pluginId) ...[
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          key: const ValueKey('plugin-market-deps-python'),
+                          onTap: () => unawaited(
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => const _PyDependencyDialog(),
+                            ),
+                          ),
+                          child: const Text(
+                            '依赖管理',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF7FC4FF),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       GestureDetector(
                         onTap: _busyId.isEmpty
@@ -1907,6 +1936,282 @@ class _XpInputDialog extends StatelessWidget {
                     label: confirmText,
                     width: 84,
                     onTap: () => Navigator.of(context).pop(controller.text),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// DS Python 运行时的「依赖管理」窗（DS 同款口径）：对市场装的
+/// 独立进程运行时做 pip 安装/卸载/列表 + 运行自检 + 一键装九件
+/// 套。页首把两套 Python 分清：这是市场运行时（独立进程），
+/// App 内置的 Python 引擎（跑 py 站点的那个）是另一套，互不
+/// 影响——不许在这儿冒充内置引擎的依赖管理。
+class _PyDependencyDialog extends StatefulWidget {
+  const _PyDependencyDialog();
+
+  @override
+  State<_PyDependencyDialog> createState() => _PyDependencyDialogState();
+}
+
+class _PyDependencyDialogState extends State<_PyDependencyDialog> {
+  final _runtime = DsPythonRuntime.instance;
+  final _input = TextEditingController();
+  List<({String name, String version})> _deps = const [];
+  String _status = '还没自检';
+  String _log = '';
+  bool _busy = false;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final deps = await _runtime.pipList();
+      if (!mounted) return;
+      setState(() {
+        _deps = deps;
+        _loaded = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loaded = true;
+        _log = '$error';
+      });
+    }
+  }
+
+  Future<void> _probe() async {
+    setState(() {
+      _busy = true;
+      _status = '自检中…';
+    });
+    final probe = await _runtime.probe();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _status = probe.version != null
+          ? '能跑：Python ${probe.version}（独立进程）'
+          : '跑不起来：${probe.detail}';
+    });
+  }
+
+  Future<void> _runOp(
+    String label,
+    Future<RuntimeExecResult> future, {
+    bool refreshAfter = true,
+  }) async {
+    setState(() {
+      _busy = true;
+      _log = '$label…';
+    });
+    final result = await future;
+    if (!mounted) return;
+    final out = (result.stdout + result.stderr).trim();
+    setState(() {
+      _busy = false;
+      _log = result.ok
+          ? '$label完成'
+          : '$label没成：${result.summary}\n'
+              '${out.length > 600 ? out.substring(out.length - 600) : out}';
+    });
+    if (refreshAfter) await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const ink = Color(0xFF1B1B18);
+    return XpDialogHost(
+      child: XpWindowFrame(
+        maxWidth: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            XpTitleBar(
+              title: 'Python 运行时 · 依赖管理',
+              onClose: () => Navigator.of(context).pop(),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 460),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '这是从插件市场装的 Python 运行时（独立进程版），'
+                      '依赖装进它自己的包目录；App 内置的 Python 引擎'
+                      '是另一套，互不影响。',
+                      style: TextStyle(fontSize: 11.5, color: ink),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _status,
+                            style: const TextStyle(fontSize: 12, color: ink),
+                          ),
+                        ),
+                        XpSilverButton(
+                          label: '运行自检',
+                          width: 84,
+                          height: 26,
+                          fontSize: 11.5,
+                          enabled: !_busy,
+                          onTap: () => unawaited(_probe()),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _input,
+                            style: const TextStyle(fontSize: 12.5, color: ink),
+                            decoration: const InputDecoration(
+                              hintText: '包名，如 httpx 或 httpx==0.27.0',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        XpSilverButton(
+                          label: '安装',
+                          width: 64,
+                          height: 26,
+                          fontSize: 11.5,
+                          enabled: !_busy,
+                          onTap: () {
+                            final pkg = _input.text.trim();
+                            if (pkg.isEmpty) return;
+                            _input.clear();
+                            unawaited(_runOp(
+                              '安装 $pkg',
+                              _runtime.pipInstall([pkg]),
+                            ));
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        XpSilverButton(
+                          label: '一键装九件套',
+                          width: 118,
+                          height: 26,
+                          fontSize: 11.5,
+                          enabled: !_busy,
+                          onTap: () => unawaited(_runOp(
+                            '一键装九件套（${kSpiderDependencyBundle.join('、')}）',
+                            _runtime.pipInstallSpiderBundle(),
+                          )),
+                        ),
+                        const SizedBox(width: 8),
+                        XpSilverButton(
+                          label: '刷新列表',
+                          width: 84,
+                          height: 26,
+                          fontSize: 11.5,
+                          enabled: !_busy,
+                          onTap: () => unawaited(_refresh()),
+                        ),
+                        if (_busy) ...[
+                          const SizedBox(width: 10),
+                          const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _loaded ? '已装依赖 ${_deps.length} 个' : '依赖列表读取中…',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ink,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final dep in _deps)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${dep.name} ${dep.version}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, color: ink),
+                              ),
+                            ),
+                            if (dep.name.toLowerCase() != 'pip')
+                              GestureDetector(
+                                onTap: _busy
+                                    ? null
+                                    : () => unawaited(_runOp(
+                                          '卸载 ${dep.name}',
+                                          _runtime.pipUninstall(dep.name),
+                                        )),
+                                child: const Text(
+                                  '卸载',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFFB03030),
+                                  ),
+                                ),
+                              )
+                            else
+                              const Text(
+                                'pip 本体不卸',
+                                style: TextStyle(fontSize: 10, color: Colors.grey),
+                              ),
+                          ],
+                        ),
+                      ),
+                    if (_log.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _log,
+                        style: const TextStyle(fontSize: 11, color: ink),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  XpSilverButton(
+                    label: '关闭',
+                    width: 84,
+                    onTap: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),

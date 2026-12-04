@@ -149,9 +149,10 @@ void main() {
         'com.hongmeng.yingshi.core.upstream',
       ]);
       // 插件兼容点聚合与 market_compat_test 同口径：段二建路后
-      // 绿 154、红 46（夹具 200 条口径）。
+      // 绿 154、红 46（夹具 200 条口径）；DS Python 运行时专项
+      // 再 +1（import 的 python 翻绿）→ 绿 155、红 45。
       final universal = entries.where((e) => e.installable).length;
-      expect(universal, 154);
+      expect(universal, 155);
     });
   });
 
