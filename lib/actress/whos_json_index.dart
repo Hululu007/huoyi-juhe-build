@@ -1,9 +1,9 @@
 // who's.json 内置索引（懒加载单例）。
 //
 // 数据来源（只读，不写盘、不改库、不联网）：
-//   assets/whos_video_catalog.txt.gz —— 视频目录，339,526 行，紧凑格式
+//   assets/whos_video_catalog.txtgz —— 视频目录，339,526 行，紧凑格式
 //     `番号||标题||封面||播放地址`（播放地址已去掉 `正片$` 前缀）。
-//   assets/whos_actress_map.txt.gz —— 番号→女优，431,165 行，紧凑格式
+//   assets/whos_actress_map.txtgz —— 番号→女优，431,165 行，紧凑格式
 //     `番号||女优1;女优2`（2026-11-24 合并版：who's pairs + 名册 + 三站 +
 //     v3 素人归属；`素人`行仍在文件里，解析时过滤——归到真女优名下的
 //     番号已挂真名不受影响，剩下的素人番号走数据库的人物关联）。
@@ -137,8 +137,8 @@ class WhosJsonIndex {
     return WhosJsonIndex._(codeToActors, actorToCodes, codeToVideo);
   }
 
-  static const catalogAsset = 'assets/whos_video_catalog.txt.gz';
-  static const mapAsset = 'assets/whos_actress_map.txt.gz';
+  static const catalogAsset = 'assets/whos_video_catalog.txtgz';
+  static const mapAsset = 'assets/whos_actress_map.txtgz';
 
   static Future<WhosJsonIndex> _load() async {
     try {

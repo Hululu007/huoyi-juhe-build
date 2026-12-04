@@ -4,7 +4,7 @@
 // 三站番号元数据（首批 420 码：JavLibrary / JavDB / FANZA 合并，见
 // ~/workspace/jav_code_meta_crawl_20261123/MERGE_REPORT.md）。
 //
-// 资源：`assets/jav_code_meta.txt.gz` —— 紧凑行格式，每行 10 个
+// 资源：`assets/jav_code_meta.txtgz` —— 紧凑行格式，每行 10 个
 // `||` 分隔字段：番号||标题||标题别名（／分隔）||年份||导演||厂商||
 // 女优（; 分隔）||男优（; 分隔）||女优头像（; 分隔，与女优一一对应）||
 // 男优头像（; 分隔，与男优一一对应）。头像来自女优库 actresses.avatar
@@ -151,7 +151,7 @@ class JavCodeMeta {
     return JavCodeMeta._(byCode, byCodeKey, byTitle);
   }
 
-  static const assetPath = 'assets/jav_code_meta.txt.gz';
+  static const assetPath = 'assets/jav_code_meta.txtgz';
 
   static Future<JavCodeMeta> _load() async {
     // 外置索引优先（K-5 数据标准件落点，见 actress_index_data.dart）：

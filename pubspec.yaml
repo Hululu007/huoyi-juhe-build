@@ -140,9 +140,9 @@ flutter:
     # who's 视频目录 + 番号→女优映射 + 三站番号元数据。
     # 随包 whos.json（49MB）已删：2026-11-22 用户令最终口径，
     # App 里不内置任何数据库与 JSON 种子，女优库只读外置库。
-    - assets/jav_code_meta.txt.gz
-    - assets/whos_video_catalog.txt.gz
-    - assets/whos_actress_map.txt.gz
+    - assets/jav_code_meta.txtgz
+    - assets/whos_video_catalog.txtgz
+    - assets/whos_actress_map.txtgz
     # 合并演员库页（123AV 外壳 + whos 女优库板块，单文件网页，
     # 演员库 tab 的界面；宿主与桥见 lib/actress/actress_library_*）。
     - assets/actress_library.html
