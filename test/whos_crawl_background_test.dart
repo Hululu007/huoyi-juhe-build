@@ -96,6 +96,41 @@ class GatedFetcher implements WhosSourceFetcher {
   }
 }
 
+/// 记录列表取页并发峰值的取页器：列表页全挂闸、详情即时回。
+class ConcurrencyFetcher implements WhosSourceFetcher {
+  final List<String> calls = [];
+  int inFlight = 0;
+  int maxInFlight = 0;
+  final Map<String, Completer<String?>> _gates = {};
+
+  @override
+  Future<String?> fetch(String targetUrl, {required int minLength}) {
+    calls.add(targetUrl);
+    final last = targetUrl.split('/').last;
+    if (targetUrl.contains('/videos/') && !last.startsWith('page-')) {
+      return Future.value(detailPage(last, '详情标题'));
+    }
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    final c = Completer<String?>();
+    _gates[targetUrl] = c;
+    return c.future.whenComplete(() => inFlight--);
+  }
+
+  void release(String url) {
+    final page = url.endsWith('/videos')
+        ? 1
+        : int.parse(url.split('page-').last);
+    _gates[url]?.complete(videosPage('abc-10$page', vectorCipher, '标题$page'));
+  }
+
+  void releaseAll() {
+    for (final url in _gates.keys.toList()) {
+      if (!_gates[url]!.isCompleted) release(url);
+    }
+  }
+}
+
 /// 列表页慢回（900ms，越过保活确认的 800ms 门槛、触发一次
 /// 进度发布）、详情页永远挂起的假取页器（让爬取停在进行中）。
 class SlowThenHangFetcher implements WhosSourceFetcher {
@@ -217,11 +252,11 @@ void main() {
     videoPageLimit: 6,
   );
 
-  Future<void> waitCalls(GatedFetcher fetcher, int n) async {
+  Future<void> waitCalls(List<String> calls, int n) async {
     final deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (fetcher.calls.length < n) {
+    while (calls.length < n) {
       if (DateTime.now().isAfter(deadline)) {
-        throw TestFailure('等取页到 $n 次超时，实际 ${fetcher.calls}');
+        throw TestFailure('等取页到 $n 次超时，实际 $calls');
       }
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
@@ -239,7 +274,7 @@ void main() {
 
     final run = service.start(sixPageSettings());
     // 3 个工人各占一页（1/2/3 页都挂起中）。
-    await waitCalls(fetcher, 3);
+    await waitCalls(fetcher.calls, 3);
     service.pause();
     expect(service.state.value.paused, isTrue);
     fetcher.release('https://whos.tv/videos');
@@ -251,11 +286,79 @@ void main() {
 
     service.resume();
     expect(service.state.value.paused, isFalse);
-    await waitCalls(fetcher, 6);
+    await waitCalls(fetcher.calls, 6);
     fetcher.releaseAll();
     await run.timeout(const Duration(seconds: 15));
     expect(service.state.value.runState, WhosCrawlRunState.completed);
     expect(service.state.value.paused, isFalse);
+  });
+
+  WhosCrawlSettings threadedSettings(int threads, int pages) =>
+      sixPageSettings()
+        ..videoPageLimit = pages
+        ..threadCount = threads;
+
+  test('线程设置：1 线程时一次只取一页', () async {
+    final fetcher = ConcurrencyFetcher();
+    final service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (p) => FfiWhosDbExecutor.open(p),
+      exportStoreFactory: (p) => FfiExportStore.open(p),
+      supportDirProvider: () async => supportDir,
+      foreground: RecordingBridge(),
+    );
+
+    final run = service.start(threadedSettings(1, 4));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(fetcher.calls, hasLength(1), reason: '1 线程不许并发取页');
+    expect(fetcher.maxInFlight, 1);
+    fetcher.release('https://whos.tv/videos');
+    await waitCalls(fetcher.calls, 2);
+    expect(fetcher.maxInFlight, 1, reason: '放行一页才取下一页');
+    // 余下页逐页放行到收工（新页取到才有闸可放，循环等）。
+    final deadline = DateTime.now().add(const Duration(seconds: 15));
+    while (service.state.value.running) {
+      fetcher.releaseAll();
+      if (DateTime.now().isAfter(deadline)) {
+        throw TestFailure('1 线程爬取未在期限内收工');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    await run;
+    expect(service.state.value.runState, WhosCrawlRunState.completed);
+  });
+
+  test('线程设置：5 线程时五页同时在取', () async {
+    final fetcher = ConcurrencyFetcher();
+    final service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (p) => FfiWhosDbExecutor.open(p),
+      exportStoreFactory: (p) => FfiExportStore.open(p),
+      supportDirProvider: () async => supportDir,
+      foreground: RecordingBridge(),
+    );
+
+    final run = service.start(threadedSettings(5, 5));
+    await waitCalls(fetcher.calls, 5);
+    expect(fetcher.maxInFlight, 5, reason: '5 线程应五路同时取页');
+    fetcher.releaseAll();
+    await run.timeout(const Duration(seconds: 15));
+    expect(service.state.value.runState, WhosCrawlRunState.completed);
+  });
+
+  test('线程设置：存档往返与钳制（1–10）', () {
+    final restored = WhosCrawlSettings.fromJson(
+      WhosCrawlSettings(threadCount: 7).toJson(),
+    );
+    expect(restored.threadCount, 7);
+    expect(WhosCrawlSettings(threadCount: 0).effectiveThreadCount, 1);
+    expect(WhosCrawlSettings(threadCount: 99).effectiveThreadCount, 10);
+    expect(WhosCrawlSettings().threadCount, 3, reason: '默认 3 线程');
+    // 老存档没有这个键：回默认 3，不许崩。
+    final legacy = WhosCrawlSettings.fromJson(
+      WhosCrawlSettings().toJson()..remove('threadCount'),
+    );
+    expect(legacy.threadCount, 3);
   });
 
   test('暂停中取消：闸口放行、任务落取消终局不挂死', () async {
@@ -269,7 +372,7 @@ void main() {
     );
 
     final run = service.start(sixPageSettings());
-    await waitCalls(fetcher, 3);
+    await waitCalls(fetcher.calls, 3);
     service.pause();
     fetcher.releaseAll();
     await Future<void>.delayed(const Duration(milliseconds: 300));

@@ -144,6 +144,7 @@ class WhosCrawlSettings {
     this.targetSiteName = 'whos.tv',
     this.targetBaseUrl = whosDefaultBaseUrl,
     this.targetEngine = WhosCrawlEngine.dedicated,
+    this.threadCount = 3,
   }) : catVideoLibrary = catVideoLibrary ?? true,
        catRankingSubs =
            catRankingSubs ?? {for (final s in whosRankingSubs) s.slug},
@@ -184,6 +185,15 @@ class WhosCrawlSettings {
   /// 它分发——蜘蛛站走蜘蛛宿主、whos 走专用引擎、无可用
   /// 引擎的站直接拦下。
   String targetEngine;
+
+  /// 并发线程数（用户令「要设置线程爬取」）：任务池同时
+  /// 取页的工人路数。默认 3，窗口里可改；实际生效值走
+  /// [effectiveThreadCount] 钳制（1–10，防手滑填出失控
+  /// 并发把站点打挂或把自己限流）。
+  int threadCount;
+
+  int get effectiveThreadCount =>
+      threadCount < 1 ? 1 : (threadCount > 10 ? 10 : threadCount);
 
   /// 引擎用的站根：去空白与尾斜杠；空或不是 http(s) 时
   /// 回落 [whosDefaultBaseUrl]（镜像站登记没地址不许拼出
@@ -227,6 +237,7 @@ class WhosCrawlSettings {
     'targetSiteName': targetSiteName,
     'targetBaseUrl': targetBaseUrl,
     'targetEngine': targetEngine,
+    'threadCount': threadCount,
   };
 
   static WhosCrawlSettings fromJson(Map<String, Object?> json) {
@@ -266,6 +277,7 @@ class WhosCrawlSettings {
       targetSiteName: '${json['targetSiteName'] ?? 'whos.tv'}',
       targetBaseUrl: '${json['targetBaseUrl'] ?? whosDefaultBaseUrl}',
       targetEngine: '${json['targetEngine'] ?? WhosCrawlEngine.dedicated}',
+      threadCount: (json['threadCount'] as num?)?.toInt() ?? 3,
     );
   }
 

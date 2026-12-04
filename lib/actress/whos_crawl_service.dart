@@ -143,7 +143,8 @@ class WhosCrawlService {
        _spiderClientResolver =
            spiderClientResolver ??
            ((siteId) => SourceRegistry.instance.clientFor(siteId)),
-       _foreground = foreground ?? MethodChannelImportForegroundBridge() {
+       _foreground = foreground ?? MethodChannelImportForegroundBridge(),
+       _activeWorkerCount = workerCount {
     // 重试过程如实进日志框（502 不许静默重试）。
     final f = _fetcher;
     if (f is ValidatorWhosFetcher) {
@@ -163,9 +164,13 @@ class WhosCrawlService {
   final WhosSpiderClientResolver _spiderClientResolver;
   final ImportForegroundBridge _foreground;
 
-  /// 取页并发（脚本实证并发不提速、瓶颈在 validator 端，
-  /// 3 个工人够用，多了只添 502）。
+  /// 取页并发的构造默认值（单例服务的兜底）；每轮实际路
+  /// 数以设置里的并发线程数为准（用户令「要设置线程爬
+  /// 取」），start 时落到 [_activeWorkerCount]。
   final int workerCount;
+
+  /// 本轮实际工人数：start 时 = 设置的 effectiveThreadCount。
+  int _activeWorkerCount;
 
   final ValueNotifier<WhosCrawlState> state = ValueNotifier(
     const WhosCrawlState(),
@@ -384,6 +389,7 @@ class WhosCrawlService {
     _cancelRequested = false;
     _pauseRequested = false;
     _pauseGate = null;
+    _activeWorkerCount = settings.effectiveThreadCount;
     _consecutiveFailures = 0;
     _failedTasks = 0;
     final store = await _openStore();
@@ -400,7 +406,7 @@ class WhosCrawlService {
       ),
     );
     _log(
-      '开始爬取（${_modeLabel(settings)}），目标站：'
+      '开始爬取（${_modeLabel(settings)}，并发 $_activeWorkerCount 线程），目标站：'
       '${settings.targetSiteName}（$_baseUrl），保存到 $saveDir',
     );
     unawaited(
@@ -572,7 +578,9 @@ class WhosCrawlService {
       }
     }
 
-    await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+    await Future.wait([
+      for (var i = 0; i < _activeWorkerCount; i++) worker(),
+    ]);
     return !_cancelled &&
         _consecutiveFailures < networkAbortThreshold;
   }

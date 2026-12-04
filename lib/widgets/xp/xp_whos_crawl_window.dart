@@ -251,6 +251,7 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
   final _topicsCountCtrl = TextEditingController();
   final _actressLimitCtrl = TextEditingController();
   final _fullActressLimitCtrl = TextEditingController();
+  final _threadsCtrl = TextEditingController();
   final _logScroll = ScrollController();
   final _watch = Stopwatch();
   Timer? _ticker;
@@ -280,6 +281,7 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
       _topicsCountCtrl,
       _actressLimitCtrl,
       _fullActressLimitCtrl,
+      _threadsCtrl,
     ]) {
       c.dispose();
     }
@@ -339,6 +341,7 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
       _fullActressLimitCtrl.text = settings.fullActressPageLimit == null
           ? ''
           : '${settings.fullActressPageLimit}';
+      _threadsCtrl.text = '${settings.threadCount}';
     });
   }
 
@@ -378,6 +381,7 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
     s.topicsPageLimit = _intOf(_topicsCountCtrl);
     s.actressPageLimit = _intOf(_actressLimitCtrl);
     s.fullActressPageLimit = _intOf(_fullActressLimitCtrl);
+    s.threadCount = (_intOf(_threadsCtrl) ?? 3).clamp(1, 10);
     return s;
   }
 
@@ -778,6 +782,27 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        Row(
+          children: [
+            const Text('并发线程', style: TextStyle(fontSize: 13)),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 76,
+              child: _textField(
+                _threadsCtrl,
+                '3',
+                numeric: true,
+                key: const ValueKey('whos-threads'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              '（1–10，同时取页的路数）',
+              style: TextStyle(fontSize: 12, color: Color(0xFF666666)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         if (mode != WhosCrawlMode.actress) ...[
           Row(
             children: [

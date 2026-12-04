@@ -310,6 +310,30 @@ void main() {
     expect(service.state.value.runState, WhosCrawlRunState.cancelled);
   });
 
+  testWidgets('并发线程设置：填 7 开爬，存档记 7', (tester) async {
+    await pumpWindow(tester);
+
+    final field = find.byKey(const ValueKey('whos-threads'));
+    expect(field, findsOneWidget);
+    await tester.ensureVisible(field);
+    await tester.pump();
+    await tester.enterText(field, '7');
+    await tester.pump();
+
+    await tester.ensureVisible(find.byKey(const ValueKey('whos-start')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-start')));
+    await pumpUntil(tester, () => service.state.value.running);
+
+    final saved = await WhosCrawlSettings.load();
+    expect(saved.threadCount, 7);
+
+    await tester.tap(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    fetcher.releaseAll();
+    await pumpUntil(tester, () => !service.state.value.running);
+  });
+
   testWidgets('爬取进行中设置区锁住；关窗任务照跑；取消后解锁', (tester) async {
     await pumpWindow(tester);
 
