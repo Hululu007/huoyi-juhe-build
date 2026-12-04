@@ -276,6 +276,30 @@ class WhosCrawlService {
     _log('收到取消，正在停…');
   }
 
+  /// 后台保活确认（用户令「要支持小化后台运行」）：前台服务
+  /// 起没起来不能只看命令投递——等它自报，没起来就往窗口
+  /// 日志里明说，别让保活只剩名义、用户切后台回来发现任务
+  /// 被系统停了还不知道为什么。确认动作借进度回调捎带做
+  /// （见 _setProgress），不另起定时器——窗口单测的假时钟对
+  /// 悬挂定时器是硬失败，这里不能埋雷。
+  Future<void> _confirmForegroundAlive() async {
+    try {
+      if (!state.value.running) return;
+      final alive = await _foreground.confirmRunning();
+      if (!alive && state.value.running) {
+        _log(
+          '后台保活没能启动：最小化或切换到别的 App 时，系统可能'
+          '暂停爬取，请尽量让本应用留在前台',
+        );
+      }
+    } catch (_) {
+      // 确认失败不反噬爬取本身。
+    }
+  }
+
+  DateTime? _runStartedAt;
+  bool _foregroundConfirmDone = false;
+
   bool get _cancelled => _cancelRequested;
 
   /// 开始/继续一次爬取。启动前先验保存路径可写，不过关中文
@@ -327,7 +351,11 @@ class WhosCrawlService {
       '开始爬取（${_modeLabel(settings)}），目标站：'
       '${settings.targetSiteName}（$_baseUrl），保存到 $saveDir',
     );
-    unawaited(_foreground.start('正在爬取 whos 女优库'));
+    unawaited(
+      _foreground.start('正在爬取 whos 女优库', title: '正在爬取 whos 女优库'),
+    );
+    _runStartedAt = DateTime.now();
+    _foregroundConfirmDone = false;
     try {
       // 引擎分发（2026-12-04 补令）：whos 本站走专用引擎；
       // 其余目标站一律走蜘蛛层（按登记引擎经蜘蛛接口取数），
@@ -355,6 +383,8 @@ class WhosCrawlService {
           text: s.runState == WhosCrawlRunState.completed
               ? 'whos 爬取完成'
               : 'whos 爬取已停',
+          resultOk: 'whos 爬取完成',
+          resultFail: 'whos 爬取已停',
         ),
       );
       _setState(
@@ -442,6 +472,16 @@ class WhosCrawlService {
           s.runFraction ?? 0,
         ),
       );
+    }
+    // 保活确认捎带：开爬满 800ms 后的第一次进度发布查一次
+    // 前台服务回执（给原生侧留足启动时间，又不另起定时器）。
+    final startedAt = _runStartedAt;
+    if (!_foregroundConfirmDone &&
+        startedAt != null &&
+        DateTime.now().difference(startedAt) >=
+            const Duration(milliseconds: 800)) {
+      _foregroundConfirmDone = true;
+      unawaited(_confirmForegroundAlive());
     }
   }
 
@@ -1373,13 +1413,14 @@ WhosCrawlService whosCrawlServiceForTest({
   required WhosExportStoreFactory exportStoreFactory,
   required Future<Directory> Function() supportDirProvider,
   WhosSpiderClientResolver? spiderClientResolver,
+  ImportForegroundBridge? foreground,
 }) {
   return WhosCrawlService(
     fetcher: fetcher,
     executorFactory: executorFactory,
     exportStoreFactory: exportStoreFactory,
     supportDirProvider: supportDirProvider,
-    foreground: NoopImportForegroundBridge(),
+    foreground: foreground ?? NoopImportForegroundBridge(),
     spiderClientResolver: spiderClientResolver,
   );
 }

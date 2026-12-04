@@ -12,15 +12,19 @@ class RecordingBridge implements ImportForegroundBridge {
   final stops = <String>[];
 
   @override
-  Future<void> start(String text) async => starts.add(text);
+  Future<void> start(String text, {String? title}) async => starts.add(text);
 
   @override
   Future<void> update(String text, double fraction) async =>
       updates.add(text);
 
   @override
-  Future<void> stop({required bool success, required String text}) async =>
-      stops.add('$success:$text');
+  Future<void> stop({
+    required bool success,
+    required String text,
+    String? resultOk,
+    String? resultFail,
+  }) async => stops.add('$success:$text');
 
   // 2026-11-29 后台导入修复批：桥接口新增确认方法，假件按
   // 「无需确认」口径回 true（与基类缺省实现同义）。

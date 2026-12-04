@@ -1,0 +1,173 @@
+// whos 爬取后台运行单测（用户令「要支持小化后台运行」）：
+// 爬取开跑要把前台服务桥按爬取自己的标题起起来、结束按爬
+// 取自己的结果标题收尾；前台服务没真起来（confirm 回
+// false）时，窗口日志里必须明说保活没生效，不许静默。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as path;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fqapp/actress/import_job_service.dart';
+import 'package:fqapp/actress/whos_crawl_service.dart';
+import 'package:fqapp/actress/whos_crawl_settings.dart';
+import 'package:fqapp/actress/whos_fetch.dart';
+import 'package:fqapp/actress/whos_library_builder.dart';
+
+import 'whos_crawl_engine_test.dart'
+    show
+        FakeWhosFetcher,
+        FfiWhosDbExecutor,
+        FfiExportStore,
+        videosPage,
+        detailPage,
+        vectorCipher;
+
+/// 记录型前台服务桥：记下 start/stop 的文案，confirm 回执可控。
+class RecordingBridge extends ImportForegroundBridge {
+  RecordingBridge({this.confirmResult = true});
+
+  final bool confirmResult;
+  final List<({String text, String? title})> starts = [];
+  final List<({bool success, String text, String? resultOk, String? resultFail})>
+  stops = [];
+
+  @override
+  Future<void> start(String text, {String? title}) async {
+    starts.add((text: text, title: title));
+  }
+
+  @override
+  Future<void> update(String text, double fraction) async {}
+
+  @override
+  Future<void> stop({
+    required bool success,
+    required String text,
+    String? resultOk,
+    String? resultFail,
+  }) async {
+    stops.add((
+      success: success,
+      text: text,
+      resultOk: resultOk,
+      resultFail: resultFail,
+    ));
+  }
+
+  @override
+  Future<bool> confirmRunning() async => confirmResult;
+}
+
+/// 列表页慢回（900ms，越过保活确认的 800ms 门槛、触发一次
+/// 进度发布）、详情页永远挂起的假取页器（让爬取停在进行中）。
+class SlowThenHangFetcher implements WhosSourceFetcher {
+  final List<Completer<String?>> pending = [];
+
+  @override
+  Future<String?> fetch(String targetUrl, {required int minLength}) async {
+    if (targetUrl == 'https://whos.tv/videos') {
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      return videosPage('abc-123', vectorCipher, '标题一');
+    }
+    final c = Completer<String?>();
+    pending.add(c);
+    return c.future;
+  }
+
+  void releaseAll() {
+    for (final c in pending) {
+      if (!c.isCompleted) c.complete(null);
+    }
+    pending.clear();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory root;
+  late Directory supportDir;
+  late Directory saveDir;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('whos_bg_test');
+    supportDir = Directory(path.join(root.path, 'support'));
+    saveDir = Directory(path.join(root.path, 'save'));
+    SharedPreferences.setMockInitialValues({
+      WhosSavePath.prefsKey: saveDir.path,
+    });
+  });
+
+  tearDown(() async {
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  WhosCrawlSettings settings() => WhosCrawlSettings(
+    mode: WhosCrawlMode.category,
+    catVideoLibrary: true,
+    catRankingSubs: {},
+    catFrameDims: {},
+    catTopicCats: {},
+    videoStartPage: 1,
+    videoPageLimit: 1,
+  );
+
+  test('爬取全程：前台服务按爬取标题起、按爬取结果标题收', () async {
+    final bridge = RecordingBridge();
+    final fetcher = FakeWhosFetcher({
+      'https://whos.tv/videos': videosPage('abc-123', vectorCipher, '标题一'),
+      'https://whos.tv/videos/abc-123': detailPage('abc-123', '详情标题'),
+    });
+    final service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (p) => FfiWhosDbExecutor.open(p),
+      exportStoreFactory: (p) => FfiExportStore.open(p),
+      supportDirProvider: () async => supportDir,
+      foreground: bridge,
+    );
+
+    await service.start(settings());
+
+    expect(service.state.value.runState, WhosCrawlRunState.completed);
+    expect(bridge.starts, hasLength(1));
+    expect(bridge.starts.single.title, '正在爬取 whos 女优库');
+    expect(bridge.stops, hasLength(1));
+    expect(bridge.stops.single.success, isTrue);
+    expect(bridge.stops.single.resultOk, 'whos 爬取完成');
+    expect(bridge.stops.single.resultFail, 'whos 爬取已停');
+  });
+
+  test('前台服务没起来：进行中日志明说保活没生效', () async {
+    final bridge = RecordingBridge(confirmResult: false);
+    final fetcher = SlowThenHangFetcher();
+    final service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (p) => FfiWhosDbExecutor.open(p),
+      exportStoreFactory: (p) => FfiExportStore.open(p),
+      supportDirProvider: () async => supportDir,
+      foreground: bridge,
+    );
+
+    final run = service.start(settings());
+    // 确认逻辑借开爬 800ms 后的第一次进度发布查回执：列表页
+    // 900ms 慢回触发进度发布后，等日志里出现保活警告。
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (DateTime.now().isBefore(deadline)) {
+      if (service.logLines.value.any((l) => l.contains('后台保活没能启动'))) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(
+      service.logLines.value.any((l) => l.contains('后台保活没能启动')),
+      isTrue,
+      reason: '日志=${service.logLines.value}',
+    );
+
+    service.cancel();
+    fetcher.releaseAll();
+    await run;
+  });
+}

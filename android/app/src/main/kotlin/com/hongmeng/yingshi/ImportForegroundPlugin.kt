@@ -55,6 +55,9 @@ class ImportForegroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         ImportForegroundService.EXTRA_TEXT,
                         call.argument<String>("text") ?: "正在导入数据库…"
                     )
+                    call.argument<String>("title")?.let {
+                        putExtra(ImportForegroundService.EXTRA_TITLE, it)
+                    }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     ContextCompat.startForegroundService(context, intent)
@@ -95,6 +98,12 @@ class ImportForegroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                             ImportForegroundService.EXTRA_TEXT,
                             call.argument<String>("text") ?: ""
                         )
+                        call.argument<String>("resultOk")?.let {
+                            putExtra(ImportForegroundService.EXTRA_RESULT_OK, it)
+                        }
+                        call.argument<String>("resultFail")?.let {
+                            putExtra(ImportForegroundService.EXTRA_RESULT_FAIL, it)
+                        }
                     }
                     context.startService(intent)
                 }

@@ -108,9 +108,18 @@ typedef ImportJobRunner =
 /// 前台服务桥（安卓侧 ImportForegroundService）：全部调用
 /// fail-soft——通道缺失/抛错只吞掉，绝不影响导入本身。
 abstract class ImportForegroundBridge {
-  Future<void> start(String text);
+  /// [title] 是通知标题：缺省走原生侧的导入文案，爬取等其它
+  /// 承载方传自己的标题，别让用户看着「正在导入数据库」猜。
+  Future<void> start(String text, {String? title});
   Future<void> update(String text, double fraction);
-  Future<void> stop({required bool success, required String text});
+
+  /// [resultOk]/[resultFail] 是结束通知的标题，缺省同上。
+  Future<void> stop({
+    required bool success,
+    required String text,
+    String? resultOk,
+    String? resultFail,
+  });
 
   /// 确认原生前台服务确实在跑（2026-11-29 后台导入修复批）：
   /// 缺省实现给没有原生承载的平台/假件用——无从确认、也无
@@ -155,12 +164,15 @@ class MethodChannelImportForegroundBridge implements ImportForegroundBridge {
   bool? get lastStartDelivered => _lastStartDelivered;
 
   @override
-  Future<void> start(String text) async {
+  Future<void> start(String text, {String? title}) async {
     _lastUpdateAt = null;
     _lastFraction = -1;
     _lastStartDelivered = null;
     try {
-      final result = await _invoke('start', {'text': text});
+      final result = await _invoke('start', {
+        'text': text,
+        if (title != null) 'title': title,
+      });
       _lastStartDelivered = result == true;
     } catch (_) {
       // fail-soft：通道缺失（桌面/测试/容器不支持）不挡导入。
@@ -195,9 +207,19 @@ class MethodChannelImportForegroundBridge implements ImportForegroundBridge {
   }
 
   @override
-  Future<void> stop({required bool success, required String text}) async {
+  Future<void> stop({
+    required bool success,
+    required String text,
+    String? resultOk,
+    String? resultFail,
+  }) async {
     try {
-      await _invoke('stop', {'success': success, 'text': text});
+      await _invoke('stop', {
+        'success': success,
+        'text': text,
+        if (resultOk != null) 'resultOk': resultOk,
+        if (resultFail != null) 'resultFail': resultFail,
+      });
     } catch (_) {}
   }
 }
@@ -206,11 +228,16 @@ class MethodChannelImportForegroundBridge implements ImportForegroundBridge {
 /// 继承基类 confirmRunning 的缺省实现（无原生承载＝无需确认）。
 class NoopImportForegroundBridge extends ImportForegroundBridge {
   @override
-  Future<void> start(String text) async {}
+  Future<void> start(String text, {String? title}) async {}
   @override
   Future<void> update(String text, double fraction) async {}
   @override
-  Future<void> stop({required bool success, required String text}) async {}
+  Future<void> stop({
+    required bool success,
+    required String text,
+    String? resultOk,
+    String? resultFail,
+  }) async {}
 }
 
 /// 导入服务：进程级单例，持有任务状态机、取消标志、未完成

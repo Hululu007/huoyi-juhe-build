@@ -27,13 +27,18 @@ class FakeBridge implements ImportForegroundBridge {
   var confirmCalls = 0;
 
   @override
-  Future<void> start(String text) async {}
+  Future<void> start(String text, {String? title}) async {}
 
   @override
   Future<void> update(String text, double fraction) async {}
 
   @override
-  Future<void> stop({required bool success, required String text}) async {}
+  Future<void> stop({
+    required bool success,
+    required String text,
+    String? resultOk,
+    String? resultFail,
+  }) async {}
 
   @override
   Future<bool> confirmRunning() async {

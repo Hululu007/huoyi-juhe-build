@@ -58,8 +58,10 @@ class ImportForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 val success = intent.getBooleanExtra(EXTRA_SUCCESS, false)
+                resultOkText = intent.getStringExtra(EXTRA_RESULT_OK) ?: "数据库导入完成"
+                resultFailText = intent.getStringExtra(EXTRA_RESULT_FAIL) ?: "数据库导入失败"
                 val text = intent.getStringExtra(EXTRA_TEXT)
-                    ?: if (success) "数据库导入完成" else "数据库导入失败"
+                    ?: if (success) resultOkText else resultFailText
                 postResultNotification(success, text)
                 stopSelf()
                 return START_NOT_STICKY
@@ -72,6 +74,10 @@ class ImportForegroundService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
+                // 承载方自报标题（导入缺省、爬取传自己的）：标
+                // 题跟着任务走，别让爬取顶着「正在导入数据库」；
+                // 没传标题的启动一律复位缺省，防上一家的标题残留。
+                currentTitle = intent?.getStringExtra(EXTRA_TITLE) ?: "正在导入数据库"
                 val text = intent?.getStringExtra(EXTRA_TEXT) ?: currentText
                 currentText = text
                 val notification = buildProgressNotification(text, -1.0)
@@ -98,7 +104,7 @@ class ImportForegroundService : Service() {
     private fun buildProgressNotification(text: String, fraction: Double): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("正在导入数据库")
+            .setContentTitle(currentTitle)
             .setContentText(text)
             .setContentIntent(contentIntent())
             .setOngoing(true)
@@ -117,7 +123,7 @@ class ImportForegroundService : Service() {
     private fun postResultNotification(success: Boolean, text: String) {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(if (success) "数据库导入完成" else "数据库导入失败")
+            .setContentTitle(if (success) resultOkText else resultFailText)
             .setContentText(text)
             .setContentIntent(contentIntent())
             .setOngoing(false)
@@ -193,9 +199,23 @@ class ImportForegroundService : Service() {
         const val EXTRA_TEXT = "text"
         const val EXTRA_FRACTION = "fraction"
         const val EXTRA_SUCCESS = "success"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_RESULT_OK = "resultOk"
+        const val EXTRA_RESULT_FAIL = "resultFail"
 
         @Volatile
         private var currentText: String = "正在导入数据库…"
+
+        /** 通知标题随承载方走：缺省是导入文案，爬取启动时
+         *  传自己的标题进来。 */
+        @Volatile
+        private var currentTitle: String = "正在导入数据库"
+
+        @Volatile
+        private var resultOkText: String = "数据库导入完成"
+
+        @Volatile
+        private var resultFailText: String = "数据库导入失败"
 
         /** 服务在跑自报：onCreate 置为启动时刻、onDestroy
          *  清零。插件 status 方法据此向 Dart 回执。 */
