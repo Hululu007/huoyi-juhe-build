@@ -316,11 +316,13 @@ abstract class PanScrapeCache {
   Future<void> remove(String itemKey);
 }
 
-/// SharedPreferences 实现：容量上限按最旧淘汰。
+/// SharedPreferences 实现：容量上限淘汰（maxEntries 为
+/// 正值时）；maxEntries <= 0 = 不限、永不淘汰（2026-12-04
+/// 用户令刮削数据无限，出厂默认走这条）。
 class PanScrapePrefsCache implements PanScrapeCache {
   PanScrapePrefsCache({
     Future<SharedPreferences> Function()? prefsProvider,
-    this.maxEntries = 800,
+    this.maxEntries = 0,
     int Function()? nowMs,
   }) : _prefsProvider = prefsProvider ?? SharedPreferences.getInstance,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
@@ -328,6 +330,8 @@ class PanScrapePrefsCache implements PanScrapeCache {
   static const String storageKey = 'fanren_pan_scrape_cache_v1';
 
   final Future<SharedPreferences> Function() _prefsProvider;
+
+  /// 容量上限：<= 0 表示不限。
   final int maxEntries;
   final int Function() _nowMs;
 
@@ -454,7 +458,7 @@ class PanScrapePrefsCache implements PanScrapeCache {
                 : ''),
     );
     if (identityKey.isNotEmpty) _identityIndex![identityKey] = itemKey;
-    while (_items!.length > maxEntries) {
+    while (maxEntries > 0 && _items!.length > maxEntries) {
       final victim = _evictionVictim();
       _items!.remove(victim.key);
       if (victim.value.identityKey.isNotEmpty) {

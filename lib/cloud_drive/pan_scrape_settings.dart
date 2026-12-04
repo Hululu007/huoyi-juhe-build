@@ -98,7 +98,10 @@ class PanScrapeSettings {
   /// 「失败负缓存」；取 6 小时兼顾新片入库节奏）。
   final Duration negativeCacheTtl;
 
-  /// 缓存条数上限（超出按最旧淘汰）。
+  /// 缓存条数上限：0 = 不限（2026-12-04 用户令「网盘刮
+  /// 削相关数据设置无限」）。正值时超出按淘汰顺序删（见
+  /// PanScrapePrefsCache）。注：fromJson 不读存档里的这
+  /// 个键，实际生效值恒为出厂默认。
   final int maxCacheEntries;
 
   /// 后台刮削并发数。
@@ -592,7 +595,7 @@ abstract final class PanScrapeDefaults {
     preferVerticalPoster: true,
     cacheTtl: Duration(days: 30),
     negativeCacheTtl: Duration(hours: 6),
-    maxCacheEntries: 800,
+    maxCacheEntries: 0,
     concurrency: 3,
     perPageCap: 60,
     tmdbLanguage: 'zh-CN',

@@ -89,4 +89,18 @@ void main() {
     expect(await cache.byItem('archived'), isNotNull);
     expect((await cache.allRecords()).length, 3);
   });
+
+  test('容量无限（出厂默认）：放多少条都不淘汰', () async {
+    SharedPreferences.setMockInitialValues({});
+    var now = 0;
+    // 不传 maxEntries = 出厂默认（不限）；设置档同口径。
+    expect(PanScrapeDefaults.settings.maxCacheEntries, 0);
+    final cache = PanScrapePrefsCache(nowMs: () => ++now);
+    for (var i = 0; i < 50; i++) {
+      await cache.put('k$i', 'code:XX-$i', i.isEven ? _meta() : null);
+    }
+    expect((await cache.allRecords()).length, 50);
+    expect(await cache.byItem('k0'), isNotNull);
+    expect(await cache.byItem('k49'), isNotNull);
+  });
 }
