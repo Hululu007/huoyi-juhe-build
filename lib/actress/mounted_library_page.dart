@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
+import 'mounted_detail_support.dart';
 import 'mounted_library.dart';
 import 'mounted_library_detail_page.dart';
 
@@ -220,17 +221,15 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
   }
 
   Future<void> _openDetail(MountedLibraryItem item) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => MountedLibraryDetailPage(
-          mountPath: widget.entry.path,
-          mountName: widget.entry.name,
-          item: item,
-          repository: widget.repository,
-          store: widget.store,
-          overlayStore: widget.overlayStore,
-        ),
-      ),
+    // 件四定版：点卡改走影视区标准详情页（见
+    // mounted_detail_support.dart 的 openMountedLibraryDetail）。
+    await openMountedLibraryDetail(
+      context,
+      mountPath: widget.entry.path,
+      item: item,
+      repository: widget.repository,
+      store: widget.store,
+      overlayStore: widget.overlayStore,
     );
     if (!mounted) return;
     // 详情页可能刚修了标题/封面/链接：回页刷新覆盖层叠加。

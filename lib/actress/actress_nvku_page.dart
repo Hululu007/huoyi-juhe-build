@@ -23,8 +23,8 @@ import 'actress_ranking_page.dart';
 import 'javdb_actress_merge.dart';
 import 'actress_json_fallback.dart' show normalizeActressJsonName;
 import 'missav_categories.dart';
+import 'mounted_detail_support.dart';
 import 'mounted_library.dart';
-import 'mounted_library_detail_page.dart';
 import 'javdb_api.dart';
 import 'javdb_view.dart';
 import 'whos_fallback.dart';
@@ -1097,16 +1097,13 @@ class _ActressNvkuPageState extends State<ActressNvkuPage> {
     if (drama.source == 'mounted') {
       final hit = _mountedById[drama.sourceId];
       if (hit != null) {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => MountedLibraryDetailPage(
-              mountPath: hit.entry.path,
-              mountName: hit.entry.name,
-              item: hit.item,
-              repository: widget.repository,
-              store: widget.store,
-            ),
-          ),
+        // 件四定版：挂载汇总条目点卡改走影视区标准详情页。
+        await openMountedLibraryDetail(
+          context,
+          mountPath: hit.entry.path,
+          item: hit.item,
+          repository: widget.repository,
+          store: widget.store,
         );
         return;
       }
