@@ -142,8 +142,7 @@ class FxpModuleRecord {
 
 /// 模块包消费端：落盘账＋actress 管理器折算面。
 class ActressModuleStore {
-  ActressModuleStore({Future<Directory> Function()? supportDirectory})
-      : _supportDirectory = supportDirectory;
+  ActressModuleStore({this._supportDirectory});
 
   static final ActressModuleStore instance = ActressModuleStore();
 
