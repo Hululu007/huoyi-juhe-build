@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../actress/actress_index_data.dart';
+
 /// 统一分类浏览页数据：201 核心视频站的静态分类按名归并。
 ///
 /// 数据来自 `assets/unified_video_categories.json`（由
@@ -221,11 +223,21 @@ UnifiedVideoCategories parseUnifiedVideoCategories(String jsonText) {
 }
 
 /// 读统一分类资产（生产默认 rootBundle；测试可注入假 bundle）。
-/// 读不到/解析失败返回空数据，不抛错。
+/// 读不到/解析失败返回空数据，不抛错。市场女优库数据包装过
+/// 新索引时外置文件优先（见 actress_index_data.dart；注入假
+/// bundle 的测试口径不变）。
 Future<UnifiedVideoCategories> loadUnifiedVideoCategories({
   AssetBundle? bundle,
 }) async {
   try {
+    if (bundle == null) {
+      final override = await ActressIndexDataStore.readFileBytes(
+        'unified_video_categories.json',
+      );
+      if (override != null) {
+        return parseUnifiedVideoCategories(utf8.decode(override));
+      }
+    }
     final text = await (bundle ?? rootBundle).loadString(
       unifiedVideoCategoriesAsset,
     );

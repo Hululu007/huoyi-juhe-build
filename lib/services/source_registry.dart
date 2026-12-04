@@ -1654,6 +1654,49 @@ class SourceRegistry {
     return entry;
   }
 
+  /// 本地 jar 文件登记（市场 FXPK jar 包分发用）：jar 已由调用
+  /// 方落盘到 [jarPath]（包内载荷原样），登记成 jarImport 站行
+  /// ——与 TVBox 配置的 jar 子行同形（configId/jarUrl/md5/ext/
+  /// className），运行时 JarBridge.ensureJarPath 吃本地路径
+  /// （内置 jar 同口径）。address 记 jarPath 本身：市场按
+  /// 「address 含 pluginId」摘站卸载，jarPath 含包目录段即对齐。
+  Future<SourceEntry> addJarImportFromFile(
+    String name,
+    String jarPath,
+    String className,
+    String md5,
+    String ext, {
+    required String configId,
+    ContentType contentType = ContentType.mixed,
+  }) async {
+    await load();
+    if (!JarBridge.supported) {
+      throw StateError('jar 桥仅支持 Android，当前平台无法导入 jar 站点');
+    }
+    final resolvedClass = JarSiteSpec.classNameForApi(className.trim());
+    final id = _nextImportId();
+    final entry = SourceEntry(
+      id: id,
+      name: name.trim().isEmpty ? resolvedClass.split('.').last : name.trim(),
+      kind: SourceKind.jarImport,
+      address: jarPath,
+      detail: 'Jar 蜘蛛 · $resolvedClass',
+      extra: {
+        'configId': configId,
+        'className': resolvedClass,
+        'jarUrl': jarPath,
+        'md5': md5.trim(),
+        'ext': ext.trim(),
+        'contentType': contentType.key,
+      },
+    );
+    _custom = [..._custom, entry];
+    _registerCustomSites();
+    await _persist();
+    _triggerCategoryExtraction(entry.id);
+    return entry;
+  }
+
   Future<SourceEntry> addXbpqImport(
     String name,
     String ruleJson, {

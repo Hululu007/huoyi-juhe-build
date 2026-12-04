@@ -34,8 +34,12 @@ import '../core_library_manager.dart';
 /// 条目）= 不挑归属，归属判定维持原指纹口径。
 ///
 /// 协议种（同一定版）：`protocol` 缺省/`frb` 为 FRB 芯；`ffi`
-/// 是火蚁形态的 FFI 芯——FRB 壳整条跳过（[fromJson] 返回 null），
-/// 不许误读（ffi 条目的 frbHash/fingerprint 本就可缺省）。
+/// 是火蚁形态的 FFI 芯。本壳双协议种都认（FRB 走指纹注册表、
+/// ffi 走 Moyi 符号门＋握手，见 core_library_manager 的第二种
+/// 门）——2026-12-04 08:46 红点清零令后 ffi 条目不再整条跳过：
+/// [fromJson] 保留条目、点装走 [PluginMarketStore.installCore]
+/// 的 ffi 分支真装；ffi 条目的 frbHash/fingerprint 本就可缺省，
+/// 缺省时 [fingerprint] 记 0（ffi 不查指纹注册表）。
 class MarketCoreEntry {
   const MarketCoreEntry({
     required this.pluginId,
@@ -50,6 +54,8 @@ class MarketCoreEntry {
     this.protocol = 'frb',
     this.size = 0,
     this.updatedAt = '',
+    this.requiredSymbols = kMoyiCoreRequiredSymbols,
+    this.handshakeAction = kMoyiCoreHandshakeAction,
   });
 
   /// 条目 id（仓库内唯一，与插件条目同命名空间登记，互不复用）。
@@ -79,10 +85,22 @@ class MarketCoreEntry {
   /// 归属（旧形态，不挑归属）。
   final String shell;
 
-  /// 协议种（统一格式 `protocol` 字段，缺省 `frb`）。非 frb 的
-  /// 条目在 [fromJson] 就整条跳过、进不了本模型；此字段留给
-  /// 直接构造条目的调用方在点装门再验一道。
+  /// 协议种（统一格式 `protocol` 字段，缺省 `frb`）：`frb` 与
+  /// `ffi` 两家都进本模型（点装按种分路）；其它种 [fromJson]
+  /// 判无效（原因进市场跳过账，不静默丢）。
   final String protocol;
+
+  /// ffi 种的必需符号（统一格式 `requiredSymbols` 字段，照
+  /// 变身包清单 kernel 段同名字段）：条目没声明时用 Moyi 协议
+  /// 的种常量 [kMoyiCoreRequiredSymbols]。frb 条目不读此字段。
+  final List<String> requiredSymbols;
+
+  /// ffi 种的握手动作（统一格式 `handshakeAction` 字段）：缺省
+  /// [kMoyiCoreHandshakeAction]（coreInfo）。frb 条目不读。
+  final String handshakeAction;
+
+  /// 是否 ffi（Moyi）种条目。
+  bool get isFfi => protocol == 'ffi';
 
   /// 核心文件下载地址（相对仓库根，与插件条目同口径）。
   final String url;
@@ -97,7 +115,10 @@ class MarketCoreEntry {
   /// 不在注册表内返回 null——这类条目点装时在下载前就被拦下。
   /// 注意这只是「接口面」归属：两家自家芯指纹同值时，光靠它
   /// 分不出壳归属，壳归属看 [isForeignShell]。
-  CoreInterfaceKind? get interfaceKind => knownCoreInterfaces[fingerprint];
+  /// 接口面：ffi 种由协议本身定（Moyi），不走指纹注册表
+  /// （ffi 指纹可缺省/任意，指纹同值也不能把 ffi 芯误归 FRB）。
+  CoreInterfaceKind? get interfaceKind =>
+      isFfi ? CoreInterfaceKind.moyi : knownCoreInterfaces[fingerprint];
 
   /// 是否外来芯：条目声明了归属且不是本壳。外来芯照常上架
   /// 显示，但不许被归作「自研（主）」，点装走归属门拒装。
@@ -107,47 +128,78 @@ class MarketCoreEntry {
   /// 归属的给人看的名字（卡面与报错共用）。
   String get shellDisplayName => coreShellDisplayName(shell);
 
-  /// 卡面归属文案：外来芯优先标外来（盖过指纹归属——指纹同值
-  /// 时指纹归属会把凡人芯误标成自研）；其余维持指纹口径。
+  /// 卡面归属文案：ffi 芯标 Moyi 种归属；外来芯优先标外来
+  /// （盖过指纹归属——指纹同值时指纹归属会把凡人芯误标成
+  /// 自研）；其余维持指纹口径。
   String get attributionLabel {
+    if (isFfi) return CoreInterfaceKind.moyi.label;
     if (isForeignShell) return '外来芯（$shellDisplayName）';
     return interfaceKind?.label ?? '接口未登记';
   }
 
-  static MarketCoreEntry? fromJson(Map<String, dynamic> raw) {
-    // 协议种先判：ffi 等非 FRB 条目整条跳过（这类条目连指纹
-    // 字段都可缺省，必须在指纹校验之前拦）。
+  /// 条目无效原因（市场跳过账用）：与 [fromJson] 同口径同序，
+  /// 有效返回 null。被跳条目逐条进账可查，不静默丢（统一规格
+  /// 收口①）。
+  static String? invalidReason(Map<String, dynamic> raw) {
     final protocol = '${raw['protocol'] ?? ''}'.trim().toLowerCase();
-    if (protocol.isNotEmpty && protocol != 'frb') return null;
+    if (protocol.isNotEmpty && protocol != 'frb' && protocol != 'ffi') {
+      return '协议种「$protocol」本机不认';
+    }
     final id = '${raw['pluginId'] ?? raw['id'] ?? ''}'.trim();
     final url = '${raw['url'] ?? ''}'.trim();
-    final name = '${raw['name'] ?? ''}'.trim();
-    final coreVersion = '${raw['coreVersion'] ?? ''}'.trim();
-    final abi = '${raw['abi'] ?? ''}'.trim();
-    final sha256 = '${raw['sha256'] ?? ''}'.trim().toLowerCase();
-    final fingerprintRaw = raw['fingerprint'];
-    final fingerprint = fingerprintRaw is num ? fingerprintRaw.toInt() : null;
-    if (id.isEmpty || url.isEmpty) return null;
+    if (id.isEmpty || url.isEmpty) return '条目缺 pluginId 或下载地址';
     // 核心名称必填是硬规矩：缺名/空名整条无效，不许顶替。
-    if (name.isEmpty) return null;
-    if (coreVersion.isEmpty || abi.isEmpty) return null;
-    if (fingerprint == null) return null;
-    if (sha256.isEmpty) return null;
+    if ('${raw['name'] ?? ''}'.trim().isEmpty) return '核心名称缺失';
+    if ('${raw['coreVersion'] ?? ''}'.trim().isEmpty) return '核心版本缺失';
+    if ('${raw['abi'] ?? ''}'.trim().isEmpty) return '核心架构缺失';
+    // 指纹只对 frb 种必填；ffi 种靠符号门＋握手认芯，可缺省。
+    if (protocol != 'ffi' && raw['fingerprint'] is! num) {
+      return '接口指纹缺失';
+    }
+    if ('${raw['sha256'] ?? ''}'.trim().isEmpty) return '文件校验值缺失';
+    return null;
+  }
+
+  static MarketCoreEntry? fromJson(Map<String, dynamic> raw) {
+    if (invalidReason(raw) != null) return null;
+    final protocolRaw = '${raw['protocol'] ?? ''}'.trim().toLowerCase();
+    final protocol = protocolRaw.isEmpty ? 'frb' : protocolRaw;
+    final fingerprintRaw = raw['fingerprint'];
+    final symbolsRaw = raw['requiredSymbols'];
     return MarketCoreEntry(
-      pluginId: id,
-      name: name,
-      coreVersion: coreVersion,
-      abi: abi,
-      fingerprint: fingerprint,
-      url: url,
-      sha256: sha256,
+      pluginId: '${raw['pluginId'] ?? raw['id'] ?? ''}'.trim(),
+      name: '${raw['name'] ?? ''}'.trim(),
+      coreVersion: '${raw['coreVersion'] ?? ''}'.trim(),
+      abi: '${raw['abi'] ?? ''}'.trim(),
+      fingerprint: fingerprintRaw is num ? fingerprintRaw.toInt() : 0,
+      url: '${raw['url'] ?? ''}'.trim(),
+      sha256: '${raw['sha256'] ?? ''}'.trim().toLowerCase(),
       shellCompat: '${raw['shellCompat'] ?? ''}'.trim(),
       shell: '${raw['shell'] ?? ''}'.trim(),
+      protocol: protocol,
       size: raw['size'] is num ? (raw['size'] as num).toInt() : 0,
       updatedAt: '${raw['updatedAt'] ?? ''}'.trim(),
+      requiredSymbols: symbolsRaw is List
+          ? [
+              for (final item in symbolsRaw)
+                if ('$item'.trim().isNotEmpty) '$item'.trim(),
+            ]
+          : kMoyiCoreRequiredSymbols,
+      handshakeAction: '${raw['handshakeAction'] ?? ''}'.trim().isEmpty
+          ? kMoyiCoreHandshakeAction
+          : '${raw['handshakeAction'] ?? ''}'.trim(),
     );
   }
 }
+
+/// Moyi（ffi）种的必需符号种常量：Moyi 协议的单入口双符号
+/// （MoyiRequest/MoyiFree），与变身包火蚁清单 kernel 段同值。
+/// 条目自带 requiredSymbols 时以条目为准。
+const List<String> kMoyiCoreRequiredSymbols = ['MoyiRequest', 'MoyiFree'];
+
+/// Moyi（ffi）种的握手动作种常量：coreInfo（芯侧免引擎初始化
+/// 即可问构建信息的动作，与变身包清单同口径）。
+const String kMoyiCoreHandshakeAction = 'coreInfo';
 
 /// 本壳的归属标识（统一 cores 格式 `shell` 字段的本壳值，与
 /// 本 App 的核心条目 pluginId 前缀同源：com.hongmeng.yingshi）。

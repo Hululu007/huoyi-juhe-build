@@ -279,7 +279,7 @@ void main() {
       return row;
     }
 
-    test('ffi 整条跳过、缺名无效、名牌与归属门在两包语境一致', () async {
+    test('ffi 解析保留（段二真装路）、缺名无效、名牌与归属门在两包语境一致', () async {
       final fixture = jsonDecode(
         File('test/fixtures/market_index.json').readAsStringSync(),
       ) as Map<String, dynamic>;
@@ -290,8 +290,9 @@ void main() {
           shell: 'hongmeng-yingshi',
         ),
         coreRow(id: 'com.fanren.core.fqapi', name: '凡人影视', shell: 'fanren'),
-        // 火蚁形态芯：protocol=ffi、无 FRB 指纹——不许被误读成
-        // FRB 芯进核心库，整条跳过（名字再对也不行）。
+        // 火蚁形态芯：protocol=ffi、无 FRB 指纹——段二起解析
+        // 保留（本壳有 Moyi 真装路），但不许被误读成 FRB 芯：
+        // 接口面必须是 Moyi 种、归属标火蚁。
         coreRow(
           id: 'com.huoyi.core.moyi',
           name: '火蚁',
@@ -313,11 +314,15 @@ void main() {
         }
         await store.load();
         final ids = store.coreEntries.map((e) => e.pluginId).toList();
-        expect(ids.length, 2, reason: 'bindHuoyi=$bindHuoyi');
+        expect(ids.length, 3, reason: 'bindHuoyi=$bindHuoyi');
         expect(ids, contains('com.hongmeng.yingshi.core.fqapi'));
         expect(ids, contains('com.fanren.core.fqapi'));
-        expect(ids, isNot(contains('com.huoyi.core.moyi')));
+        expect(ids, contains('com.huoyi.core.moyi'));
         expect(ids, isNot(contains('com.hongmeng.yingshi.core.noname')));
+        final moyi = store.coreEntries
+            .firstWhere((e) => e.pluginId == 'com.huoyi.core.moyi');
+        expect(moyi.isFfi, isTrue);
+        expect(moyi.attributionLabel, contains('火蚁'));
         final own = store.coreEntries
             .firstWhere((e) => e.pluginId == 'com.hongmeng.yingshi.core.fqapi');
         expect(own.name, '鸿蒙影视');
@@ -325,9 +330,10 @@ void main() {
         final foreign = store.coreEntries
             .firstWhere((e) => e.pluginId == 'com.fanren.core.fqapi');
         expect(foreign.attributionLabel, contains('外来芯'));
-        // 插件侧不被 cores 污染（与既有口径同数）。
+        // 插件侧不被 cores 污染（与既有口径同数；段二建路后
+        // 可装数 154，见 market_compat_test 聚合口径）。
         expect(store.entries.length, 200);
-        expect(store.entries.where((e) => e.installable).length, 72);
+        expect(store.entries.where((e) => e.installable).length, 154);
       }
     });
   });

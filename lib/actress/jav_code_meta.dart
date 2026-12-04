@@ -20,6 +20,7 @@ import 'package:flutter/services.dart';
 
 import '../services/gzip_sniff.dart';
 import 'actress_crosssite_probe.dart';
+import 'actress_index_data.dart';
 import 'actress_models.dart';
 
 /// 一条番号的三站元数据（已去重、已归一；缺失字段为空，不编值）。
@@ -118,6 +119,12 @@ class JavCodeMeta {
 
   /// 懒加载单例：首次调用时读资源、解压、建索引；之后常驻内存。
   static JavCodeMeta? _instance;
+
+  /// 索引数据包装/卸后失效缓存（K-5 标准件）。
+  static void invalidateCache() {
+    _instance = null;
+  }
+
   static Future<JavCodeMeta> get instance async {
     final existing = _instance;
     if (existing != null) return existing;
@@ -147,7 +154,14 @@ class JavCodeMeta {
   static const assetPath = 'assets/jav_code_meta.txt.gz';
 
   static Future<JavCodeMeta> _load() async {
-    final bytes = await rootBundle.load(assetPath);
+    // 外置索引优先（K-5 数据标准件落点，见 actress_index_data.dart）：
+    // 落点文件每次读复算 sha 验明才用，验不过走内置资产。
+    final override = await ActressIndexDataStore.readFileBytes(
+      'jav_code_meta.txt.gz',
+    );
+    final bytes = override != null
+        ? ByteData.sublistView(override)
+        : await rootBundle.load(assetPath);
     // 解压按内容嗅探：打包会把 .gz 资产摊平成明文（见 gzip_sniff.dart）。
     final text = utf8.decode(
       maybeGunzipBytes(bytes.buffer.asUint8List()),

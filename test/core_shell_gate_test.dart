@@ -26,7 +26,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// - 点装三道门同凡人口径同序（归属→指纹→版本）：自家条目
 ///   全链走通；凡人条目在下载前被归属门拒，下载/导入计数为 0，
 ///   报错含「不兼容」与对方归属名；
-/// - protocol=ffi 条目解析整条跳过，不许误读。
+/// - protocol=ffi 条目（2026-12-04 段二改口径）：不再整条
+///   跳过——本壳有 Moyi 运行时，ffi 解析保留、点装走符号门＋
+///   握手种门真装路；未知协议种才进跳过账。
 const _shellHash = 107169241;
 
 List<Map<String, dynamic>> unifiedRows() {
@@ -98,17 +100,26 @@ void main() {
       expect(entry.attributionLabel, '外来芯（some-other-shell）');
     });
 
-    test('protocol=ffi 条目整条跳过（带不带指纹都跳），frb 显式声明可解析', () {
+    test('protocol=ffi 条目解析保留（段二真装路），frb 显式声明可解析', () {
       final ffiFull = ownRow()
         ..['protocol'] = 'ffi'
         ..['name'] = '火蚁芯';
-      expect(MarketCoreEntry.fromJson(ffiFull), isNull);
-      // ffi 条目按规范可缺省指纹——必须在指纹校验之前就跳过。
+      final ffiEntry = MarketCoreEntry.fromJson(ffiFull);
+      expect(ffiEntry, isNotNull);
+      expect(ffiEntry!.isFfi, isTrue);
+      expect(ffiEntry.interfaceKind, CoreInterfaceKind.moyi);
+      expect(ffiEntry.attributionLabel, contains('火蚁'));
+      // ffi 条目按规范可缺省指纹（记 0）；符号/握手缺省走
+      // Moyi 种常量，不靠指纹认芯。
       final ffiNoHash = ownRow()
         ..['protocol'] = 'ffi'
         ..remove('fingerprint')
         ..remove('frbHash');
-      expect(MarketCoreEntry.fromJson(ffiNoHash), isNull);
+      final noHash = MarketCoreEntry.fromJson(ffiNoHash);
+      expect(noHash, isNotNull);
+      expect(noHash!.fingerprint, 0);
+      expect(noHash.requiredSymbols, kMoyiCoreRequiredSymbols);
+      expect(noHash.handshakeAction, kMoyiCoreHandshakeAction);
       final frb = ownRow()..['protocol'] = 'frb';
       expect(MarketCoreEntry.fromJson(frb), isNotNull);
     });
@@ -297,20 +308,41 @@ void fq_desktop_media_close(void) {}
       expect(downloadCalls, 0);
     });
 
-    test('直接构造的 ffi 形态条目点装被形态门拒（零下载）', () async {
-      const entry = MarketCoreEntry(
+    test('直接构造的 ffi 条目走真装路：假芯被种门拒（有下载、零导入）', () async {
+      final fakeBytes = utf8.encode('this is not a moyi core');
+      final entry = MarketCoreEntry(
         pluginId: 'com.huoyi.core.moyi',
         name: '火蚁',
         coreVersion: '1.0.0',
         abi: 'x86_64',
-        fingerprint: _shellHash,
+        fingerprint: 0,
+        url: 'cores/libmoyi_core.so',
+        sha256: sha256.convert(fakeBytes).toString(),
+        protocol: 'ffi',
+      );
+      bytesToServe = fakeBytes;
+      final outcome = await store.installCore(entry);
+      expect(outcome.ok, isFalse);
+      // 与旧口径（形态门零下载直拒）的分界：ffi 路真的下载、
+      // 真的验到种门才拒——不是解析层/形态层静默跳过。
+      expect(downloadCalls, 1);
+      expect((await journal())['importedFile'], isNull);
+    });
+
+    test('ffi 条目 ABI 不符在下载前被拦（与 FRB 同口径）', () async {
+      const entry = MarketCoreEntry(
+        pluginId: 'com.huoyi.core.moyi',
+        name: '火蚁',
+        coreVersion: '1.0.0',
+        abi: 'arm64-v8a',
+        fingerprint: 0,
         url: 'cores/libmoyi_core.so',
         sha256: 'aabbcc',
         protocol: 'ffi',
       );
       final outcome = await store.installCore(entry);
       expect(outcome.ok, isFalse);
-      expect(outcome.message, contains('不兼容'));
+      expect(outcome.message, contains('架构'));
       expect(downloadCalls, 0);
     });
   });

@@ -148,9 +148,10 @@ void main() {
         'com.hongmeng.yingshi.core.fqapi',
         'com.hongmeng.yingshi.core.upstream',
       ]);
-      // 插件兼容点聚合与 market_compat_test 同口径：绿 72、红 128。
+      // 插件兼容点聚合与 market_compat_test 同口径：段二建路后
+      // 绿 154、红 46（夹具 200 条口径）。
       final universal = entries.where((e) => e.installable).length;
-      expect(universal, 72);
+      expect(universal, 154);
     });
   });
 

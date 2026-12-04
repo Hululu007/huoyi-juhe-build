@@ -8,9 +8,14 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../actress/actress_database.dart';
+import '../../actress/actress_db_import.dart';
+import '../../actress/actress_db_source.dart';
+import '../../actress/actress_index_data.dart';
 import '../app_update.dart';
 import '../core_library_manager.dart';
 import '../idj_plugin_store.dart';
+import '../jar_bridge.dart';
 import '../live_subscriptions.dart';
 import '../public_folder.dart';
 import '../source_registry.dart';
@@ -20,6 +25,7 @@ import 'ds_packages.dart';
 import 'fxp_package.dart';
 import 'market_compat.dart';
 import 'market_core.dart';
+import 'module_store.dart';
 
 /// 插件市场（鸿蒙口径的市场界面 + 凡人自己的落地方式）。
 ///
@@ -132,6 +138,17 @@ class MarketPluginEntry {
   /// 给人看的不支持原因（可装的条目返回空串）。
   String get unsupportedReason => marketCompat.reason;
 
+  /// 条目无效原因（市场跳过账用）：与 [fromJson] 同口径，有效
+  /// 返回 null。被跳条目逐条进账可查，不静默丢（统一规格
+  /// 收口①）。
+  static String? invalidReason(Map<String, dynamic> raw) {
+    final id = '${raw['pluginId'] ?? raw['id'] ?? ''}'.trim();
+    final url = '${raw['url'] ?? ''}'.trim();
+    if (id.isEmpty) return '条目缺 pluginId';
+    if (url.isEmpty) return '条目缺下载地址';
+    return null;
+  }
+
   static MarketPluginEntry? fromJson(Map<String, dynamic> raw) {
     final id = '${raw['pluginId'] ?? raw['id'] ?? ''}'.trim();
     final url = '${raw['url'] ?? ''}'.trim();
@@ -156,6 +173,22 @@ class MarketPluginEntry {
       pkg: '${raw['pkg'] ?? ''}'.trim(),
     );
   }
+}
+
+/// 索引解析跳过账一行：条目读不出来被跳过时逐条登记（统一
+/// 规格收口①：解析器不许静默丢条目）。[kind] 是 plugins /
+/// cores；[id] 是条目登记的 id（连 id 都没有时为空串）；市场
+/// 页与排障都可查。
+class MarketSkippedEntry {
+  const MarketSkippedEntry({
+    required this.kind,
+    required this.id,
+    required this.reason,
+  });
+
+  final String kind;
+  final String id;
+  final String reason;
 }
 
 /// 安装结果（界面据此给中文文案，不露技术原文）。
@@ -219,6 +252,17 @@ class PluginMarketStore {
   @visibleForTesting
   static AppVersion? coreShellVersionForTest;
 
+  /// 测试注入：女优库数据通道用的导入服务（缺省现造生产实例，
+  /// closeDatabase 与导入任务同口径走 SqfliteActressDatabase）。
+  @visibleForTesting
+  static ActressDbImportService? actressDbImportServiceForTest;
+
+  /// 测试注入：数据通道装后回读校验用的女优库来源（缺省
+  /// [ActressDbSource.instance]；与导入服务的 source 必须同
+  /// 一本账，回读才作数）。
+  @visibleForTesting
+  static ActressDbSource? actressDbSourceForTest;
+
   /// 变身包市场绑定（S4 接线）：生产装配（TransformRuntime）把
   /// 变身管理器的市场绑定注入这里，市场据此定三件事——已装分账
   /// 读哪本账、货架列哪个归属段、索引拉哪个地址。未注入（测试/
@@ -236,11 +280,14 @@ class PluginMarketStore {
     coreDownloadBytesForTest = null;
     coreAbiForTest = null;
     coreShellVersionForTest = null;
+    actressDbImportServiceForTest = null;
+    actressDbSourceForTest = null;
     boundMarketBinding = null;
   }
 
   List<MarketPluginEntry> _entries = const <MarketPluginEntry>[];
   List<MarketCoreEntry> _coreEntries = const <MarketCoreEntry>[];
+  List<MarketSkippedEntry> _skippedEntries = const <MarketSkippedEntry>[];
   String _indexName = '';
   bool _loading = false;
 
@@ -248,6 +295,10 @@ class PluginMarketStore {
 
   /// 核心库段条目（与插件条目分开：不进兼容点计数）。
   List<MarketCoreEntry> get coreEntries => _coreEntries;
+
+  /// 索引解析跳过账（最近一次解析）：被跳条目逐条带原因，
+  /// 不静默丢（统一规格收口①）。
+  List<MarketSkippedEntry> get skippedEntries => _skippedEntries;
   String get indexName => _indexName;
   bool get loading => _loading;
 
@@ -418,6 +469,7 @@ class PluginMarketStore {
           if (parsed != null) {
             _entries = parsed.plugins;
             _coreEntries = parsed.cores;
+            _skippedEntries = parsed.skipped;
             _indexName = parsed.name;
             return _entries;
           }
@@ -429,6 +481,7 @@ class PluginMarketStore {
         if (parsed != null) {
           _entries = parsed.plugins;
           _coreEntries = parsed.cores;
+          _skippedEntries = parsed.skipped;
           _indexName = parsed.name;
           await prefs.setString(_cacheKey, text);
           return _entries;
@@ -440,6 +493,7 @@ class PluginMarketStore {
         if (parsed != null) {
           _entries = parsed.plugins;
           _coreEntries = parsed.cores;
+          _skippedEntries = parsed.skipped;
           _indexName = parsed.name;
           return _entries;
         }
@@ -454,6 +508,7 @@ class PluginMarketStore {
     String name,
     List<MarketPluginEntry> plugins,
     List<MarketCoreEntry> cores,
+    List<MarketSkippedEntry> skipped,
   })? _parseIndexText(String text) {
     try {
       final decoded = jsonDecode(text);
@@ -461,27 +516,61 @@ class PluginMarketStore {
       final rows = decoded['plugins'];
       if (rows is! List) return null;
       final plugins = <MarketPluginEntry>[];
+      final skipped = <MarketSkippedEntry>[];
       for (final row in rows) {
-        if (row is! Map) continue;
-        final entry = MarketPluginEntry.fromJson(Map<String, dynamic>.from(row));
-        if (entry != null) plugins.add(entry);
+        if (row is! Map) {
+          skipped.add(const MarketSkippedEntry(
+            kind: 'plugins',
+            id: '',
+            reason: '条目不是 JSON 对象',
+          ));
+          continue;
+        }
+        final map = Map<String, dynamic>.from(row);
+        final entry = MarketPluginEntry.fromJson(map);
+        if (entry != null) {
+          plugins.add(entry);
+        } else {
+          skipped.add(MarketSkippedEntry(
+            kind: 'plugins',
+            id: '${map['pluginId'] ?? map['id'] ?? ''}'.trim(),
+            reason: MarketPluginEntry.invalidReason(map) ?? '条目无效',
+          ));
+        }
       }
       // cores 段：没有这段的旧索引按空段处理；段内条目走严校验，
-      // 缺核心名称等必填字段的条目整条丢弃（判无效，不顶替）。
+      // 缺核心名称等必填字段的条目整条判无效（不顶替）——但不
+      // 静默丢：逐条进跳过账带原因（统一规格收口①）。
       final cores = <MarketCoreEntry>[];
       final coreRows = decoded['cores'];
       if (coreRows is List) {
         for (final row in coreRows) {
-          if (row is! Map) continue;
-          final entry =
-              MarketCoreEntry.fromJson(Map<String, dynamic>.from(row));
-          if (entry != null) cores.add(entry);
+          if (row is! Map) {
+            skipped.add(const MarketSkippedEntry(
+              kind: 'cores',
+              id: '',
+              reason: '条目不是 JSON 对象',
+            ));
+            continue;
+          }
+          final map = Map<String, dynamic>.from(row);
+          final entry = MarketCoreEntry.fromJson(map);
+          if (entry != null) {
+            cores.add(entry);
+          } else {
+            skipped.add(MarketSkippedEntry(
+              kind: 'cores',
+              id: '${map['pluginId'] ?? map['id'] ?? ''}'.trim(),
+              reason: MarketCoreEntry.invalidReason(map) ?? '条目无效',
+            ));
+          }
         }
       }
       return (
         name: '${decoded['name'] ?? '插件市场'}',
         plugins: plugins,
         cores: cores,
+        skipped: skipped,
       );
     } catch (_) {
       return null;
@@ -538,6 +627,14 @@ class PluginMarketStore {
       }
     }
 
+    // 女优库数据包（裸 data 载荷过渡形态）走模块数据通道：
+    // 不进通用 FXPK 解析（data 不在载荷集内），专用提取后按
+    // 文件名分发到女优库导入/索引落点（去向定版见段二报告）。
+    if (fxpKindOfPluginId(entry.pluginId) == 'data') {
+      onProgress?.call(0.6, '正在解包…');
+      return _installDataPackage(bytes, entry, onProgress: onProgress);
+    }
+
     if (entry.isIdj) {
       onProgress?.call(0.65, '正在安装插件…');
       return _installIdjBytes(bytes, entry);
@@ -546,19 +643,19 @@ class PluginMarketStore {
     onProgress?.call(0.6, '正在解包…');
     final parsed = () {
       try {
-        return parseFxpPackage(bytes);
+        return (value: parseFxpPackage(bytes), error: '');
+      } on FormatException catch (error) {
+        return (value: null, error: error.message);
       } catch (_) {
-        return null;
+        return (value: null, error: '这个包不是本机能识别的插件格式');
       }
     }();
-    if (parsed == null) {
-      return const MarketInstallOutcome(
-        ok: false,
-        message: '这个包不是本机能识别的插件格式',
-      );
+    if (parsed.value == null) {
+      return MarketInstallOutcome(ok: false, message: parsed.error);
     }
+    final parsedPkg = parsed.value!;
     onProgress?.call(0.75, '正在释放文件…');
-    return _installFxpPackage(parsed.manifest, parsed.files, entry,
+    return _installFxpPackage(parsedPkg.manifest, parsedPkg.files, entry,
         onProgress: onProgress);
   }
 
@@ -580,10 +677,16 @@ class PluginMarketStore {
     MarketProgress? onProgress,
   }) async {
     onProgress?.call(0.02, '正在核对核心…');
+    // ffi（Moyi）种走第二条真装路：符号门＋握手认芯（见
+    // _installFfiCore）；其余非 frb 种是解析层就该拦下的
+    // 未知种，这里防直接构造的条目。
+    if (entry.isFfi) {
+      return _installFfiCore(entry, onProgress: onProgress);
+    }
     if (entry.protocol != 'frb') {
-      return const MarketInstallOutcome(
+      return MarketInstallOutcome(
         ok: false,
-        message: '核心接口与当前 App 不兼容：这颗核心不是 FRB 形态，本机装不了，已拦下',
+        message: '核心接口与当前 App 不兼容：协议种「${entry.protocol}」本机不认，已拦下',
       );
     }
     if (entry.isForeignShell) {
@@ -651,6 +754,105 @@ class PluginMarketStore {
       final result = await manager.importDownloadedCore(
         staged,
         displayName: entry.name,
+      );
+      await _recordCoreInstall(entry);
+      return MarketInstallOutcome(
+        ok: true,
+        message: result.pendingRestart
+            ? '「${entry.name}」已导入，重启 App 后生效'
+            : '「${entry.name}」已导入',
+      );
+    } on CoreLibraryImportException catch (error) {
+      return MarketInstallOutcome(ok: false, message: error.message);
+    } catch (_) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '导入核心失败，请稍后重试',
+      );
+    } finally {
+      try {
+        if (staged != null && await staged.exists()) await staged.delete();
+      } catch (_) {
+        // 临时文件删不掉不影响导入结果（导入链已把芯拷进私有目录）。
+      }
+    }
+  }
+
+  /// ffi（Moyi 火蚁芯）点装路（段二红点清零）：本壳有第二种
+  /// 核心的完整运行时（Moyi 传输＋日记 interface=moyi 的启动
+  /// 选芯），ffi 条目不再整条跳过——与 FRB 路同序过关：
+  /// ABI 门 → 版本门 → 下载 → sha256 → 真文件种门（符号齐全
+  /// ＋coreInfo 握手，[CoreLibraryManager.checkMoyiCoreContract]）
+  /// → 同一条导入链入账（importDownloadedMoyiCore）。
+  ///
+  /// 归属口径与 FRB 不同（有意）：FRB 归属门防的是两家 FRB 芯
+  /// 指纹同值、装上静默丢对方路由；Moyi 芯不走 FRB 绑定、走
+  /// 自己的传输且日记按种分账，没有这层风险——ffi 的身份凭据
+  /// 就是种门本身（符号＋握手在真文件上验，冒充者过不了）。
+  /// sha256/ABI/版本三关不放松。
+  Future<MarketInstallOutcome> _installFfiCore(
+    MarketCoreEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    final abi = coreAbiForTest ?? currentCoreAbi();
+    if (abi.isEmpty || abi != entry.abi) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '核心库架构与本机不匹配，已拦下',
+      );
+    }
+    if (entry.shellCompat.isNotEmpty) {
+      final shell = coreShellVersionForTest ??
+          await (appUpdateBridgeForTest ?? AppUpdateBridge.instance)
+              .currentVersion();
+      if (!coreShellCompatAllows(entry.shellCompat, shell)) {
+        return MarketInstallOutcome(
+          ok: false,
+          message: '这颗核心不适用于当前 App 版本（需要 ${entry.shellCompat}），已拦下',
+        );
+      }
+    }
+    final bytes = await _downloadCoreBytes(entry, onProgress: onProgress);
+    if (bytes == null) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '下载失败，检查网络后重试',
+      );
+    }
+    onProgress?.call(0.55, '正在校验文件…');
+    if (sha256.convert(bytes).toString() != entry.sha256) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '文件校验没通过，已放弃安装',
+      );
+    }
+    File? staged;
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory('${support.path}/market_core_staging');
+      await dir.create(recursive: true);
+      final extension = Platform.isWindows
+          ? 'dll'
+          : Platform.isMacOS
+              ? 'dylib'
+              : 'so';
+      staged = File('${dir.path}/${entry.pluginId}.$extension');
+      await staged.writeAsBytes(bytes, flush: true);
+      onProgress?.call(0.7, '正在验核心契约…');
+      final manager = CoreLibraryManager.instance;
+      // 种门对真文件验：符号缺一或握手哑火都在这里现形，
+      // 失败文案与导入链同口径（CoreLibraryImportException）。
+      manager.checkMoyiCoreContract(
+        staged.path,
+        requiredSymbols: entry.requiredSymbols,
+        handshakeAction: entry.handshakeAction,
+      );
+      onProgress?.call(0.85, '正在导入核心…');
+      final result = await manager.importDownloadedMoyiCore(
+        staged,
+        displayName: entry.name,
+        requiredSymbols: entry.requiredSymbols,
+        handshakeAction: entry.handshakeAction,
       );
       await _recordCoreInstall(entry);
       return MarketInstallOutcome(
@@ -757,60 +959,386 @@ class PluginMarketStore {
     }
   }
 
-  /// FXPK 包：py 载荷 → py 站点；其余载荷如实报不支持。
+  /// FXPK 安装明细账（卸载对称用）：pluginId → {liveSubIds}。
+  /// 站点行卸载走登记表按 address 摘、模块走模块 store 删目
+  /// 录，只有直播订阅没有天然归属键，记在这里。
+  static const String _fxpDetailKey = 'fxp_market_install_detail_v1';
+
+  Future<Map<String, dynamic>> _fxpDetail(String pluginId) async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_fxpDetailKey);
+    if (raw == null || raw.isEmpty) return <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded[pluginId] is Map) {
+        return Map<String, dynamic>.from(decoded[pluginId] as Map);
+      }
+    } catch (_) {
+      // 明细损坏当没记：卸载退回只清已装账的口径。
+    }
+    return <String, dynamic>{};
+  }
+
+  Future<void> _writeFxpDetail(
+    String pluginId,
+    Map<String, dynamic> detail,
+  ) async {
+    final prefs = await _prefs;
+    var all = <String, dynamic>{};
+    final raw = prefs.getString(_fxpDetailKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) all = Map<String, dynamic>.from(decoded);
+      } catch (_) {
+        all = <String, dynamic>{};
+      }
+    }
+    if (detail.isEmpty) {
+      all.remove(pluginId);
+    } else {
+      all[pluginId] = detail;
+    }
+    await prefs.setString(_fxpDetailKey, jsonEncode(all));
+  }
+
+  /// FXPK 包全分发（段二红点清零后）：py 行 → py 站点；jar 行
+  /// → jar 载荷落盘＋jarImport 站行；直播行 → 直播订阅；模块
+  /// 段 → 模块消费端；idj 载荷 → idj 插件仓库。任一形态落地
+  /// 即算装上，全落空才失败并逐项给原因。
   Future<MarketInstallOutcome> _installFxpPackage(
     FxpManifest manifest,
     Map<String, List<int>> files,
     MarketPluginEntry entry, {
     MarketProgress? onProgress,
   }) async {
+    // 空包守卫（标准件 C-04）：四者皆空的包没有可装的东西。
+    if (manifest.stations.isEmpty &&
+        manifest.hikerFile.isEmpty &&
+        manifest.moduleId.isEmpty &&
+        manifest.idjFile.isEmpty) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '插件清单没有任何可装的站、海阔规则、模块或 JS 插件',
+      );
+    }
     final registry = SourceRegistry.instance;
     await registry.load();
     var added = 0;
     final skipped = <String>[];
-    for (final row in manifest.stations) {
-      // 格式层里 py 站点行的 kind 值就是 pyImport（不是 py）；
-      // jar/直播行本版没有消费端，按不支持跳过并如实计数。
-      if (row.kind != 'pyImport' || row.file.isEmpty) {
-        skipped.add(row.name);
-        continue;
-      }
-      final payload = files['$fxpPyDir/${row.file}'];
-      if (payload == null) {
-        skipped.add(row.name);
-        continue;
-      }
-      final source = utf8.decode(payload, allowMalformed: true);
+    final liveSubIds = <String>[];
+
+    // 模块段先落：验明不过整包拒（模块是这类包的主形态，
+    // 不许半装出死模块）；混合包的站行随后照常分发。
+    String? moduleName;
+    if (manifest.moduleId.isNotEmpty) {
       try {
-        await registry.addPyImport(
-          row.name,
-          source,
-          contentType: _contentTypeOf(row.zone),
-          fileBaseName: '${manifest.pluginId}_${row.id}',
+        final record = await ActressModuleStore.instance.installModule(
+          manifest: manifest,
+          files: files,
+          packageSha256: entry.sha256,
         );
-        added++;
-      } catch (_) {
-        skipped.add(row.name);
+        moduleName = record.name;
+      } on FormatException catch (error) {
+        return MarketInstallOutcome(ok: false, message: error.message);
       }
     }
-    if (added == 0) {
+
+    for (final row in manifest.stations) {
+      if (row.kind == 'pyImport') {
+        final payload =
+            row.file.isEmpty ? null : files['$fxpPyDir/${row.file}'];
+        if (payload == null) {
+          skipped.add(row.name);
+          continue;
+        }
+        try {
+          await registry.addPyImport(
+            row.name,
+            utf8.decode(payload, allowMalformed: true),
+            contentType: _contentTypeOf(row.zone),
+            fileBaseName: '${manifest.pluginId}_${row.id}',
+          );
+          added++;
+        } catch (_) {
+          skipped.add(row.name);
+        }
+        continue;
+      }
+      if (row.kind == 'jarImport') {
+        if (await _installFxpJarRow(manifest, files, row)) {
+          added++;
+        } else {
+          skipped.add(row.name);
+        }
+        continue;
+      }
+      if (fxpLiveKinds.contains(row.kind)) {
+        final subId = await _installFxpLiveRow(files, row);
+        if (subId != null) {
+          liveSubIds.add(subId);
+          added++;
+        } else {
+          skipped.add(row.name);
+        }
+        continue;
+      }
+      skipped.add(row.name);
+    }
+
+    // 随包 JS 载荷 → idj 插件仓库（与独立 .idjplugin 条目同路）。
+    var idjName = '';
+    if (manifest.idjFile.isNotEmpty) {
+      final payload = files['$fxpIdjDir/${manifest.idjFile}'];
+      if (payload == null) {
+        skipped.add(manifest.idjFile);
+      } else {
+        try {
+          final plugin = await registry.idjStore.installBundleText(
+            utf8.decode(payload, allowMalformed: true),
+          );
+          idjName = plugin.entry.name;
+        } catch (_) {
+          skipped.add(manifest.idjFile);
+        }
+      }
+    }
+
+    final didSomething =
+        added > 0 || moduleName != null || idjName.isNotEmpty;
+    if (!didSomething) {
       return MarketInstallOutcome(
         ok: false,
         message: skipped.isEmpty
             ? '包里没有能用的站点'
-            : '包里的站点格式本机不支持（${skipped.length} 个未导入）',
+            : '包里的内容本机装不上（${skipped.length} 项未导入）',
       );
     }
-    onProgress?.call(0.95, '正在登记站点…');
+    onProgress?.call(0.95, '正在登记…');
+    final installed = await installedVersions();
+    installed[entry.pluginId] = entry.version;
+    await _writeInstalled(installed);
+    if (liveSubIds.isNotEmpty) {
+      await _writeFxpDetail(entry.pluginId, {'liveSubIds': liveSubIds});
+    }
+    final parts = <String>[
+      if (moduleName != null)
+        manifest.moduleId == 'actress'
+            ? '已安装模块「$moduleName」，模块源已登记'
+            : '已安装模块「$moduleName」',
+      if (idjName.isNotEmpty) '已安装 JS 插件「$idjName」',
+      if (added > 0)
+        '已装好 $added 项（站点/直播）',
+    ];
+    return MarketInstallOutcome(
+      ok: true,
+      message: skipped.isEmpty
+          ? parts.join('；')
+          : '${parts.join('；')}，${skipped.length} 项跳过',
+      addedSites: added,
+    );
+  }
+
+  /// FXPK jar 行分发：jar 载荷落盘到包目录 jars/（与模块同根
+  /// `fxp_plugins/<pluginId>/`）→ jarMd5 声明了就验 → 登记
+  /// jarImport 站行（运行时 JarBridge 吃本地路径，内置 jar
+  /// 同口径）。失败返回 false（调用方计数跳过）。
+  Future<bool> _installFxpJarRow(
+    FxpManifest manifest,
+    Map<String, List<int>> files,
+    FxpStationRow row,
+  ) async {
+    final payload = files['$fxpJarDir/${row.jarFile}'];
+    if (payload == null) return false;
+    if (row.jarMd5.isNotEmpty &&
+        JarBridge.md5Hex(payload) != row.jarMd5.toLowerCase()) {
+      return false;
+    }
+    try {
+      final support = await getApplicationSupportDirectory();
+      final jarFile = File(
+        '${support.path}/fxp_plugins/${manifest.pluginId}/jars/${row.jarFile}',
+      );
+      await jarFile.parent.create(recursive: true);
+      await jarFile.writeAsBytes(payload, flush: true);
+      final configId =
+          'fxp_${manifest.pluginId.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_')}';
+      await SourceRegistry.instance.addJarImportFromFile(
+        row.name,
+        jarFile.path,
+        row.className,
+        row.jarMd5,
+        row.ext,
+        configId: configId,
+        contentType: _contentTypeOf(row.zone),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// FXPK 直播行分发：地址形态（homeUrl）→ 拉一次快照（拉不
+  /// 到照建、靠刷新补）＋ url 订阅；包内 m3u 载荷 → file 订阅。
+  /// 成功返回订阅 id，失败返回 null。
+  Future<String?> _installFxpLiveRow(
+    Map<String, List<int>> files,
+    FxpStationRow row,
+  ) async {
+    final store = LiveSubscriptionStore.instance;
+    try {
+      if (row.homeUrl.isNotEmpty) {
+        var content = '';
+        try {
+          content =
+              await LiveSubscriptionStore.fetchSubscriptionText(row.homeUrl);
+        } catch (_) {
+          // 拉不到不整单失败：订阅先建上，直播页刷新会重拉。
+        }
+        final uaEpg = fxpLiveUaEpgOf(row);
+        final sub = await store.addUrlSubscription(
+          name: row.name,
+          url: row.homeUrl,
+          epg: uaEpg.epg,
+          content: content,
+        );
+        return sub.id;
+      }
+      final payload =
+          row.file.isEmpty ? null : files['$fxpLiveDir/${row.file}'];
+      if (payload == null) return null;
+      final sub = await store.addLocal(
+        name: row.name,
+        content: utf8.decode(payload, allowMalformed: true),
+        fileName: row.file,
+      );
+      return sub.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 女优库数据包（模块数据通道）：专用提取（全哈希校验）后
+  /// 按文件名分发——库文件走女优库导入链落 imported 私有槽
+  /// （落点＝女优库实际读取落点，无岔口，见段二报告半截路
+  /// 核查）；索引文件落外置索引落点（三加载器外置优先）；
+  /// 认不出的文件名整单失败并点名，不静默吞。
+  Future<MarketInstallOutcome> _installDataPackage(
+    List<int> bytes,
+    MarketPluginEntry entry, {
+    MarketProgress? onProgress,
+  }) async {
+    final ({FxpManifest manifest, Map<String, List<int>> files}) parsed;
+    try {
+      parsed = parseFxpDataPackage(bytes);
+    } on FormatException catch (error) {
+      return MarketInstallOutcome(ok: false, message: error.message);
+    } catch (_) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '这个数据包不是本机能识别的格式',
+      );
+    }
+    final dbFiles = <String, List<int>>{};
+    final indexFiles = <String, List<int>>{};
+    for (final name in parsed.manifest.dataFiles) {
+      final payload = parsed.files['$fxpDataDir/$name'];
+      if (payload == null) {
+        return MarketInstallOutcome(
+          ok: false,
+          message: '数据包缺少文件：$name',
+        );
+      }
+      final lower = name.toLowerCase();
+      if (lower.endsWith('.db') ||
+          lower.endsWith('.db.gz') ||
+          lower.endsWith('.sql') ||
+          lower.endsWith('.sql.gz')) {
+        dbFiles[name] = payload;
+      } else if (ActressIndexDataStore.canonicalNameOf(name) != null) {
+        indexFiles[name] = payload;
+      } else {
+        return MarketInstallOutcome(
+          ok: false,
+          message: '数据包里的文件认不出落点：$name',
+        );
+      }
+    }
+    if (dbFiles.isEmpty && indexFiles.isEmpty) {
+      return const MarketInstallOutcome(
+        ok: false,
+        message: '数据包里没有能落地的女优库数据',
+      );
+    }
+    final notes = <String>[];
+    var works = 0;
+    if (dbFiles.isNotEmpty) {
+      onProgress?.call(0.75, '正在导入女优库数据库…');
+      final service =
+          actressDbImportServiceForTest ?? ActressDbImportService();
+      final support = await getApplicationSupportDirectory();
+      final stagingDir =
+          Directory('${support.path}/market_data_staging');
+      await stagingDir.create(recursive: true);
+      for (final fileEntry in dbFiles.entries) {
+        final staged = File('${stagingDir.path}/${fileEntry.key}');
+        try {
+          await staged.writeAsBytes(fileEntry.value, flush: true);
+          final outcome = await service.importLocalFile(
+            localPath: staged.path,
+            closeDatabase: () => SqfliteActressDatabase.instance.close(),
+            sourceName: fileEntry.key,
+          );
+          if (!outcome.ok) {
+            return MarketInstallOutcome(
+              ok: false,
+              message: '数据库导入失败：${outcome.error ?? '原因不明'}',
+            );
+          }
+          works += outcome.videos;
+        } finally {
+          try {
+            if (await staged.exists()) await staged.delete();
+          } catch (_) {}
+        }
+      }
+      // 半截路验收（对表修正钉死）：不许只验导入服务说成功——
+      // 必须经女优库实际读取口 status() 读回：已激活＋生效
+      // 路径非空，读不回就是落点岔口、整单报失败。
+      final sourceStatus =
+          await (actressDbSourceForTest ?? ActressDbSource.instance)
+              .status();
+      if (!sourceStatus.activated || sourceStatus.effectivePath.isEmpty) {
+        return const MarketInstallOutcome(
+          ok: false,
+          message: '数据库已导入但女优库没有读到（落点异常），请重试',
+        );
+      }
+      notes.add('女优库数据库已导入（$works 部作品）');
+    }
+    if (indexFiles.isNotEmpty) {
+      onProgress?.call(0.85, '正在更新女优库索引…');
+      final result = await ActressIndexDataStore.installFiles(
+        pluginId: entry.pluginId,
+        files: indexFiles,
+      );
+      if (result.unknownNames.isNotEmpty) {
+        return MarketInstallOutcome(
+          ok: false,
+          message: '索引文件认不出落点：${result.unknownNames.first}',
+        );
+      }
+      // 装后失效缓存已在 installFiles 内做：索引立刻可读，
+      // 不必重启（K-5 标准件口径）。
+      notes.add('女优库索引已更新');
+    }
     final installed = await installedVersions();
     installed[entry.pluginId] = entry.version;
     await _writeInstalled(installed);
     return MarketInstallOutcome(
       ok: true,
-      message: skipped.isEmpty
-          ? '已装好 $added 个站点'
-          : '已装好 $added 个站点，${skipped.length} 个跳过',
-      addedSites: added,
+      message: notes.join('；'),
+      addedSites: works,
     );
   }
 
@@ -1094,6 +1622,41 @@ class PluginMarketStore {
       final dsOutcome = await _uninstallDsEntry(entry);
       if (dsOutcome != null) return dsOutcome;
     }
+    // 数据包卸载分两件：索引落点整包删掉＋失效缓存（K-5：
+    // 卸后加载器立刻回内置兜底）；已导入的数据库是女优库的
+    // 数据本体，保留（与文件导入语义一致，换库走女优库管理）。
+    if (fxpKindOfPluginId(entry.pluginId) == 'data') {
+      final indexRemoved =
+          await ActressIndexDataStore.uninstall(entry.pluginId);
+      final installed = await installedVersions();
+      installed.remove(entry.pluginId);
+      await _writeInstalled(installed);
+      return MarketInstallOutcome(
+        ok: true,
+        message: indexRemoved
+            ? '已卸载（索引数据已移除、恢复内置；女优库数据库保留）'
+            : '已从已装列表移除（已导入的女优库数据保留）',
+      );
+    }
+    // 模块包：模块 store 删包目录＋注销激活（C-08）。
+    var moduleRemoved = false;
+    try {
+      moduleRemoved =
+          await ActressModuleStore.instance.uninstallModule(entry.pluginId);
+    } catch (_) {
+      // 模块目录删失败不挡其余卸载面。
+    }
+    // FXPK 直播订阅：按安装明细账摘除。
+    final detail = await _fxpDetail(entry.pluginId);
+    final liveSubIds = detail['liveSubIds'];
+    if (liveSubIds is List && liveSubIds.isNotEmpty) {
+      final liveStore = LiveSubscriptionStore.instance;
+      await liveStore.load();
+      for (final raw in liveSubIds) {
+        await liveStore.remove('$raw');
+      }
+      await _writeFxpDetail(entry.pluginId, const {});
+    }
     final registry = SourceRegistry.instance;
     await registry.load();
     final removed = <String>[];
@@ -1111,9 +1674,9 @@ class PluginMarketStore {
     installed.remove(entry.pluginId);
     await _writeInstalled(installed);
     if (removed.isEmpty) {
-      return const MarketInstallOutcome(
+      return MarketInstallOutcome(
         ok: true,
-        message: '已从已装列表移除',
+        message: moduleRemoved ? '已卸载模块，登记已注销' : '已从已装列表移除',
       );
     }
     return MarketInstallOutcome(

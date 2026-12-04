@@ -16,12 +16,17 @@
 ///   platforms 只有 win32 的一律红点（平台原因优先）。
 /// - FXPK 包（format=fxp1 / .exe）：形态看 pluginId 的结构段
 ///   （一站一包口径 `com.fanren.plugin.<形态>.<canon>`，见
-///   fxp_package.dart）。市场安装只落 pyImport 站行——py 包绿点；
-///   jar 行被跳过、直播/模块/海阔行没有消费端、随包 JS 载荷被格式
-///   层拒装，均为红点。
+///   fxp_package.dart）。2026-12-04 段二红点清零后：py/jar/
+///   live/data/idj 五形态分发全通（jar 行落盘登记、直播行落
+///   订阅、data 走模块数据通道、idj 载荷进 idj 仓库）为绿点；
+///   module 按模块 id 分（判定集直引格式层白名单
+///   [fxpKnownModuleIds] 单一事实源，不另立名单）：actress
+///   绿、海阔模块与海阔规则包等海阔宿主（变身 S6 在飞）红。
 /// - 其余条目只有 `.idjplugin` 文本包一种：idj 运行时在本应用内，
 ///   绿点。
 library;
+
+import 'fxp_package.dart' show fxpKnownModuleIds;
 
 /// 兼容判定结果：[universal] 为真 = 绿点（通用）；为假 = 红点，
 /// [reason] 是给人看的中文原因（绿点时为空串）。
@@ -44,6 +49,37 @@ String fxpKindOfPluginId(String pluginId) {
   final anchor = segments.indexOf('plugin');
   if (anchor < 0 || anchor + 1 >= segments.length) return '';
   return segments[anchor + 1].trim();
+}
+
+/// 模块条目的 moduleId（pluginId 尾段口径）：模块形态固定
+/// `com.fanren.plugin.module.<moduleId>`，取形态段之后一段。
+/// 结构对不上返回空串。
+String fxpModuleIdOfPluginId(String pluginId) {
+  final segments = pluginId.split('.');
+  final anchor = segments.indexOf('plugin');
+  if (anchor < 0 || anchor + 2 >= segments.length) return '';
+  if (segments[anchor + 1].trim() != 'module') return '';
+  return segments[anchor + 2].trim();
+}
+
+/// 模块条目判定：认领名单直引格式层白名单 [fxpKnownModuleIds]
+/// （单一事实源——判定集与格式层不同步会把可装模块误判红，
+/// 鸿蒙线 W1 实证的坑，本线不许另立名单）。名单内按模块分：
+/// actress 消费端已落（段二）为绿；hiker 的规则消费端是海阔
+/// 宿主（变身 S6 在飞）为红＋在飞原因。名单外红＋认领名单
+/// 原因（与格式层 M2 同口径）。
+MarketCompatVerdict classifyModuleCompat(String pluginId) {
+  final moduleId = fxpModuleIdOfPluginId(pluginId);
+  if (!fxpKnownModuleIds.contains(moduleId)) {
+    return MarketCompatVerdict.unsupported(
+        '模块「$moduleId」不在鸿蒙影视认领名单内（本版本只认 '
+        '${fxpKnownModuleIds.join('/')} 模块）');
+  }
+  return switch (moduleId) {
+    'actress' => const MarketCompatVerdict.universal(),
+    _ => const MarketCompatVerdict.unsupported(
+        '海阔模块的规则运行宿主正在立项施工（变身 S6），装上也跑不了，等宿主上线'),
+  };
 }
 
 /// DS 游戏资源包（source 形态中逐条圈定的两条，DS-3）：包内
@@ -142,20 +178,19 @@ MarketCompatVerdict classifyMarketCompat({
     // 在本应用内（IdjPluginStore），装完即由它接管，通用。
     return const MarketCompatVerdict.universal();
   }
-  // FXPK 包：按载荷形态分（市场安装的实际分发见 PluginMarketStore：
-  // 只落 pyImport 站行，其余行跳过；随包 JS 载荷在格式层拒装）。
+  // FXPK 包：按载荷形态分（市场安装的实际分发见
+  // PluginMarketStore._installFxpPackage：py/jar/直播行全分发、
+  // 模块段进模块消费端、idj 载荷进 idj 仓库、data 走模块数据
+  // 通道——判定与分发同源，绿点必须真有路）。
   return switch (fxpKindOfPluginId(pluginId)) {
     'py' => const MarketCompatVerdict.universal(),
-    'jar' => const MarketCompatVerdict.unsupported(
-        '这是 jar 蜘蛛包，鸿蒙影视的市场安装只支持 Python 站点包'),
-    'live' => const MarketCompatVerdict.unsupported(
-        '直播包需要在「直播源管理」里导入 m3u，市场这里不代装'),
-    'module' => const MarketCompatVerdict.unsupported(
-        '这是模块包（演员库/海阔），本版没有对应页面'),
+    'jar' => const MarketCompatVerdict.universal(),
+    'live' => const MarketCompatVerdict.universal(),
+    'data' => const MarketCompatVerdict.universal(),
+    'idj' => const MarketCompatVerdict.universal(),
+    'module' => classifyModuleCompat(pluginId),
     'hiker' => const MarketCompatVerdict.unsupported(
-        '这是海阔规则包，本版没有对应的运行入口'),
-    'idj' => const MarketCompatVerdict.unsupported(
-        '包里是 JS 载荷，本版暂不支持随包 JS 插件'),
+        '海阔规则包的运行宿主正在立项施工（变身 S6），装上也跑不了，等宿主上线'),
     _ => const MarketCompatVerdict.unsupported('这类插件本版没有对应的运行入口'),
   };
 }

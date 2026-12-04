@@ -47,6 +47,16 @@ const String fxpIconDir = 'assets/stations/icons';
 /// 直播载荷（包内 m3u 内容）在 files 映射里的目录（规格单第五节）。
 const String fxpLiveDir = 'assets/stations/live';
 
+/// JS（idj）载荷在 files 映射里的目录：随包 .idjplugin 文本包
+/// （标准件 F6 载荷集含 idj、至多一段），分发进 idj 插件仓库，
+/// 与独立 .idjplugin 条目同一条路。
+const String fxpIdjDir = 'assets/stations/idj';
+
+/// data 载荷在 files 映射里的目录（模块数据通道专用，见
+/// [parseFxpDataPackage]）：data 不进通用载荷类型集（标准件
+/// F6/W5），只有女优库数据包的改道提取才认此目录。
+const String fxpDataDir = 'assets/stations/data';
+
 /// 海阔规则载荷（规则 JSON）在 files 映射里的目录（鸿蒙海阔批，
 /// 规格单第六之二节）：海阔包与站点包同一套 .exe/FXPK 格式，类别
 /// 字段 = hiker、载荷类型 = 'hiker'、载荷内容 = 规则 JSON 原文；
@@ -126,6 +136,8 @@ class FxpManifest {
     this.hikerFile = '',
     this.moduleId = '',
     this.moduleFiles = const [],
+    this.idjFile = '',
+    this.dataFiles = const [],
   });
 
   /// 插件专用 id（一站一包口径：com.fanren.plugin.<形态>.<canon>）。
@@ -155,6 +167,16 @@ class FxpManifest {
   /// py/missav.py）：由 payloads 登记推导，必含 module.json 清单
   /// 一段（parseFxpManifest 校验）。非模块包为空。
   final List<String> moduleFiles;
+
+  /// JS（idj）载荷文件名（相对 [fxpIdjDir]）：包内有 type='idj'
+  /// 载荷时非空（至多一段，parseFxpPackage 校验）。随包的
+  /// .idjplugin 文本包由市场分发进 idj 插件仓库。
+  final String idjFile;
+
+  /// data 载荷文件名表（相对 [fxpDataDir]）：只由 payloads 登记
+  /// 推导供数据通道提取用（[parseFxpDataPackage]）；通用解析路
+  /// 拒 data 载荷、本字段在那条路上恒为空表。
+  final List<String> dataFiles;
 }
 
 /// 清单一行 = 一个站（10 键模板的内存形态）。
@@ -353,12 +375,17 @@ FxpManifest parseFxpManifest(Map<String, dynamic> decoded) {
     moduleId = '${rawModule['id'] ?? ''}'.trim();
   }
   final moduleFiles = <String>[];
+  var idjFile = '';
+  final dataFiles = <String>[];
   if (rawPayloadsForHiker is List) {
     for (final raw in rawPayloadsForHiker) {
-      if (raw is Map && '${raw['type'] ?? ''}'.trim() == 'module') {
-        final name = '${raw['name'] ?? ''}'.trim();
-        if (name.isNotEmpty) moduleFiles.add(name);
-      }
+      if (raw is! Map) continue;
+      final type = '${raw['type'] ?? ''}'.trim();
+      final name = '${raw['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      if (type == 'module') moduleFiles.add(name);
+      if (type == 'idj' && idjFile.isEmpty) idjFile = name;
+      if (type == 'data') dataFiles.add(name);
     }
   }
   if (moduleId.isNotEmpty || moduleFiles.isNotEmpty) {
@@ -390,6 +417,8 @@ FxpManifest parseFxpManifest(Map<String, dynamic> decoded) {
     hikerFile: hikerFile,
     moduleId: moduleId,
     moduleFiles: moduleFiles,
+    idjFile: idjFile,
+    dataFiles: dataFiles,
   );
 }
 
@@ -507,11 +536,10 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
 
 /// 解析 .exe 包（纯函数，全校验）：校验顺序钉死——魔数 → 版本 →
 /// 头长解析 → 全文件哈希 → 逐载荷哈希 → 行→载荷交叉核对，任一不过
-/// 抛 FormatException（中文原因）。载荷类型收 py 与 jar（jar 蜘蛛
-/// 运行时在 jar_plugin 域）与 m3u（直播内容，规格单第五节；icon
-/// 可选段放行、落盘不消费）与 hiker（海阔规则 JSON，至多一段，
-/// 规格单第六之二节）与 module（模块多文件载荷，规格单第八节，
-/// 头部 module 声明与载荷成对校验）；idj 载荷拒装整包。
+/// 抛 FormatException（中文原因）。载荷类型集与标准件 F6 一致：
+/// py / jar / m3u / icon / hiker / module / idj（icon/hiker/idj
+/// 各至多一段）；data 不在集内（模块数据通道专用提取见
+/// [parseFxpDataPackage]）。
 /// 纯远程地址的直播包可以零载荷。返回的 manifest/files 与
 /// 凡人 zip 清单同形（filesSha256 由 payloads 登记回填）。
 ({FxpManifest manifest, Map<String, List<int>> files}) parseFxpPackage(
@@ -535,6 +563,7 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
   }
   var iconPayloads = 0;
   var hikerPayloads = 0;
+  var idjPayloads = 0;
   for (final raw in rawPayloads) {
     if (raw is! Map) {
       throw const FormatException('插件包载荷登记不合法');
@@ -544,10 +573,6 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
     final offset = (raw['offset'] as num?)?.toInt() ?? -1;
     final length = (raw['length'] as num?)?.toInt() ?? -1;
     final sha = '${raw['sha256'] ?? ''}'.trim().toLowerCase();
-    if (type == 'idj') {
-      throw const FormatException(
-          '插件包含 JS 载荷，鸿蒙一期暂不支持随包 JS 插件，已拒装整包');
-    }
     final rel = switch (type) {
       'py' => '$fxpPyDir/$name',
       'jar' => '$fxpJarDir/$name',
@@ -555,6 +580,7 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
       'icon' => '$fxpIconDir/$name',
       'hiker' => '$fxpHikerDir/$name',
       'module' => '$fxpModuleDir/$name',
+      'idj' => '$fxpIdjDir/$name',
       _ => null,
     };
     if (rel == null || name.isEmpty) {
@@ -570,6 +596,12 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
       hikerPayloads++;
       if (hikerPayloads > 1) {
         throw const FormatException('插件包海阔规则载荷至多一段');
+      }
+    }
+    if (type == 'idj') {
+      idjPayloads++;
+      if (idjPayloads > 1) {
+        throw const FormatException('插件包 JS 载荷至多一段');
       }
     }
     if (offset < headerEnd ||
@@ -604,6 +636,11 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
       throw FormatException('插件包缺少文件：$name');
     }
   }
+  // JS 载荷交叉核对：清单推导出的 idj 文件必须真在包内。
+  if (manifest.idjFile.isNotEmpty &&
+      !files.containsKey('$fxpIdjDir/${manifest.idjFile}')) {
+    throw FormatException('插件包缺少文件：${manifest.idjFile}');
+  }
   // 行→载荷交叉核对：点播行引用的 py、jar 行引用的 jar、直播行
   // 引用的包内 m3u 必须真在包内（引用落空 = 打包方漏登记）；纯
   // 远程地址直播行不引用文件、零载荷合法。安装层同口径再核一遍
@@ -620,6 +657,75 @@ Map<String, dynamic> _decodeFxpHeader(List<int> bytes) {
       }
     } else if (!files.containsKey('$fxpPyDir/${row.file}')) {
       throw FormatException('插件包缺少文件：${row.file}');
+    }
+  }
+  return (manifest: manifest, files: files);
+}
+
+/// 模块数据通道专用提取（纯函数，全校验）：女优库数据包（裸
+/// data 载荷形态，过渡形态——去向定版见统一规格：前行形态是
+/// 并入 actress 模块包的 data[] 段）不走 [parseFxpPackage]
+/// （data 不进通用载荷集），市场点装改走本提取：校验顺序与
+/// 通用路同纪律——魔数 → 版本 → 头长 → 全文件尾哈希 → 逐载荷
+/// 范围＋逐段 SHA-256；载荷只收 type='data'，混入其它类型整包
+/// 拒。返回 files 的键为 [fxpDataDir] 下相对路径。
+({FxpManifest manifest, Map<String, List<int>> files}) parseFxpDataPackage(
+  List<int> bytes,
+) {
+  final header = _decodeFxpHeader(bytes);
+  final headerLength =
+      bytes[6] | (bytes[7] << 8) | (bytes[8] << 16) | (bytes[9] << 24);
+  final headerEnd = 10 + headerLength;
+  final trailer = bytes.sublist(bytes.length - 32);
+  final actualTrailer = sha256.convert(bytes.sublist(0, bytes.length - 32));
+  if (actualTrailer.toString() !=
+      trailer.map((b) => b.toRadixString(16).padLeft(2, '0')).join()) {
+    throw const FormatException('插件包校验失败：文件已损坏或被篡改');
+  }
+  final rawPayloads = header['payloads'];
+  if (rawPayloads is! List || rawPayloads.isEmpty) {
+    throw const FormatException('数据包没有任何载荷');
+  }
+  final files = <String, List<int>>{};
+  for (final raw in rawPayloads) {
+    if (raw is! Map) {
+      throw const FormatException('数据包载荷登记不合法');
+    }
+    final type = '${raw['type'] ?? ''}'.trim();
+    final name = '${raw['name'] ?? ''}'.trim();
+    final offset = (raw['offset'] as num?)?.toInt() ?? -1;
+    final length = (raw['length'] as num?)?.toInt() ?? -1;
+    final sha = '${raw['sha256'] ?? ''}'.trim().toLowerCase();
+    if (type != 'data') {
+      throw FormatException('数据包里混入了非数据载荷：$type');
+    }
+    if (name.isEmpty ||
+        name.startsWith('/') ||
+        name.split('/').contains('..')) {
+      throw FormatException('数据包载荷路径不合法：$name');
+    }
+    if (offset < headerEnd ||
+        length < 0 ||
+        offset + length > bytes.length - 32) {
+      throw FormatException('数据包载荷范围不对：$name');
+    }
+    final payload = bytes.sublist(offset, offset + length);
+    if (sha.isEmpty || sha256.convert(payload).toString() != sha) {
+      throw FormatException('数据包载荷校验失败：$name');
+    }
+    files['$fxpDataDir/$name'] = payload;
+  }
+  final manifest = parseFxpManifest({
+    'pluginId': header['pluginId'],
+    'name': header['name'],
+    'version': header['version'],
+    'stations': header['stations'] ?? const [],
+    'payloads': header['payloads'] ?? const [],
+    'module': header['module'],
+  });
+  for (final name in manifest.dataFiles) {
+    if (!files.containsKey('$fxpDataDir/$name')) {
+      throw FormatException('数据包缺少文件：$name');
     }
   }
   return (manifest: manifest, files: files);

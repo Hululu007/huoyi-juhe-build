@@ -42,40 +42,37 @@ void main() {
       expect(entry.marketCompat.universal, isTrue);
     });
 
-    test('jar 站点包（影视）红点：与 py 同类别，必须靠形态分开', () {
+    test('jar 站点包（影视）绿点（段二 R-9 类建路：jar 行分发已落）', () {
       final entry = byId('com.fanren.plugin.jar.wuyetv');
       expect(entry.category, '影视');
-      expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('jar 蜘蛛包'));
-      expect(entry.installable, isFalse);
+      expect(entry.marketCompat.universal, isTrue);
+      expect(entry.unsupportedReason, isEmpty);
+      expect(entry.installable, isTrue);
     });
 
-    test('jar 站点包（听书）红点', () {
+    test('jar 站点包（听书）绿点（段二）', () {
       final entry = byId('com.fanren.plugin.jar.zakahysxs');
       expect(entry.category, '听书');
-      expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('jar 蜘蛛包'));
+      expect(entry.marketCompat.universal, isTrue);
     });
 
-    test('直播包红点，原因是现行直播文案', () {
+    test('直播包绿点（段二：直播行分发落订阅）', () {
       final entry = byId('com.fanren.plugin.live.userm3u');
-      expect(entry.marketCompat.universal, isFalse);
-      expect(
-        entry.unsupportedReason,
-        '直播包需要在「直播源管理」里导入 m3u，市场这里不代装',
-      );
+      expect(entry.marketCompat.universal, isTrue);
+      expect(entry.unsupportedReason, isEmpty);
     });
 
-    test('模块包（演员库，分类挂 app）红点给模块原因', () {
+    test('模块包（演员库）绿点（段二模块消费端已落）', () {
       final entry = byId('com.fanren.plugin.module.actress');
-      expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('模块包'));
+      expect(entry.marketCompat.universal, isTrue);
+      expect(entry.unsupportedReason, isEmpty);
     });
 
-    test('模块包（海阔模块）红点给模块原因', () {
+    test('模块包（海阔模块）红点：原因指明海阔宿主在飞（变身 S6）', () {
       final entry = byId('com.fanren.plugin.module.hiker');
       expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('模块包'));
+      expect(entry.unsupportedReason, contains('海阔'));
+      expect(entry.unsupportedReason, contains('S6'));
     });
 
     test('海阔规则包红点给海阔原因', () {
@@ -84,10 +81,33 @@ void main() {
       expect(entry.unsupportedReason, contains('海阔规则包'));
     });
 
-    test('随包 JS（idj 形态 FXPK）红点：格式层拒 idj 载荷', () {
+    test('随包 JS（idj 形态 FXPK）绿点（段二：idj 载荷分发进 idj 仓库）', () {
       final entry = byId('com.fanren.plugin.idj.missav');
-      expect(entry.marketCompat.universal, isFalse);
-      expect(entry.unsupportedReason, contains('JS 载荷'));
+      expect(entry.marketCompat.universal, isTrue);
+      expect(entry.unsupportedReason, isEmpty);
+    });
+
+    test('数据包两条绿点（段二：模块数据通道＋K-5 落点）', () {
+      // 夹具索引是 200 条旧快照（无 data 条目），用线上真 id
+      // 合成条目直测判定（形态段决定绿点，与夹具无关）。
+      for (final id in [
+        'com.fanren.plugin.data.actress_db',
+        'com.fanren.plugin.data.actress_index',
+      ]) {
+        final entry = MarketPluginEntry.fromJson({
+          'pluginId': id,
+          'name': '数据包',
+          'version': '1',
+          'url': 'https://example.com/$id.exe',
+          'format': 'fxp1',
+          'sha256': '0' * 64,
+          'size': 1,
+          'stations': <dynamic>[],
+          'category': '数据',
+        });
+        expect(entry, isNotNull, reason: id);
+        expect(entry!.marketCompat.universal, isTrue, reason: id);
+      }
     });
   });
 
@@ -174,12 +194,15 @@ void main() {
   });
 
   group('全索引聚合口径', () {
-    test('绿点 = py 站点包 57 + DS 已支持 15，其余全红且原因非空', () {
+    test('绿点 = 154（段二建路后，夹具 200 条口径），其余全红且原因非空', () {
       final universal = entries.where((e) => e.marketCompat.universal);
       final unsupported = entries.where((e) => !e.marketCompat.universal);
-      // DS 已支持 15 = apk/app 12（DS-1）+ live/app 1（DS-2）+
-      // source 游戏包 2（DS-3）；红点 = 200 - 72 = 128。
-      expect(universal.length, 72);
+      // 段二前 72 = py 站点包 57 + DS 已支持 15（apk/app 12＋
+      // live/app 1＋source 游戏包 2）；段二建路 +82 = jar 51＋
+      // 直播 29＋模块 actress 1＋idj 1 → 夹具口径绿 154、
+      // 红 46（DS 未建路 44＋海阔在飞 2）。线上 203 条口径
+      // 另多 data 2 绿与 1 条 DS 红：绿 156、红 47（见段二报告）。
+      expect(universal.length, 154);
       expect(
         universal.where((e) => fxpKindOfPluginId(e.pluginId) == 'py').length,
         57,
@@ -192,7 +215,7 @@ void main() {
           'lemuroid', 'iptv-ccsh', 'nes-games', 'j2me-games',
         }),
       );
-      expect(unsupported.length, entries.length - 72);
+      expect(unsupported.length, entries.length - 154);
       expect(unsupported.every((e) => e.unsupportedReason.isNotEmpty), isTrue);
       expect(universal.every((e) => e.unsupportedReason.isEmpty), isTrue);
     });

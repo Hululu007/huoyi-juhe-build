@@ -24,6 +24,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import '../services/gzip_sniff.dart';
+import 'actress_index_data.dart';
 import 'actress_models.dart';
 
 /// who's 视频目录里的一行（只保留演员映射里有的番号）。
@@ -66,6 +67,13 @@ class WhosJsonIndex {
 
   /// 懒加载单例：首次调用时读两个 gz、解压、建索引；之后常驻内存。
   static WhosJsonIndex? _instance;
+
+  /// 索引数据包装/卸后失效缓存（K-5 标准件）：下次读重新走
+  /// 外置落点/内置资产，不许拿旧索引继续喂页面。
+  static void invalidateCache() {
+    _instance = null;
+  }
+
   static Future<WhosJsonIndex> get instance async {
     final existing = _instance;
     if (existing != null) return existing;
@@ -134,8 +142,21 @@ class WhosJsonIndex {
 
   static Future<WhosJsonIndex> _load() async {
     try {
-      final catalogBytes = await rootBundle.load(catalogAsset);
-      final mapBytes = await rootBundle.load(mapAsset);
+      // 外置索引优先（K-5 数据标准件落点，见 actress_index_data.dart）：
+      // 落点文件每次读复算 sha 验明才用，没装/验不过才读内置
+      // 资产，两份各自独立判定。
+      final catalogOverride = await ActressIndexDataStore.readFileBytes(
+        'whos_video_catalog.txt.gz',
+      );
+      final mapOverride = await ActressIndexDataStore.readFileBytes(
+        'whos_actress_map.txt.gz',
+      );
+      final catalogBytes = catalogOverride != null
+          ? ByteData.sublistView(catalogOverride)
+          : await rootBundle.load(catalogAsset);
+      final mapBytes = mapOverride != null
+          ? ByteData.sublistView(mapOverride)
+          : await rootBundle.load(mapAsset);
       // 解压按内容嗅探：打包会把 .gz 资产摊平成明文（见 gzip_sniff.dart）。
       final catalogText = utf8.decode(
         maybeGunzipBytes(catalogBytes.buffer.asUint8List()),

@@ -116,6 +116,11 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   /// 内置段为空，标题用缺省「插件市场」）。
   String _marketTitle = '';
   List<MarketCoreEntry> _coreEntries = const [];
+
+  /// cores 段严校验没过的条目（跳过账）：不许从市场消失——
+  /// 在核心库节里挂红点＋中文原因列出来（K-3 全列口径，
+  /// 2026-12-04 对表收口）。
+  List<MarketSkippedEntry> _skippedCores = const [];
   Map<String, String> _installed = const {};
   Map<String, String> _installedCores = const {};
   bool _loading = true;
@@ -178,6 +183,9 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
         _sectionEntries = _store.entriesInActiveSection;
         _marketTitle = _store.activeMarketSpec.displayName;
         _coreEntries = _store.coreEntries;
+        _skippedCores = _store.skippedEntries
+            .where((entry) => entry.kind == 'cores')
+            .toList(growable: false);
         _installed = installed;
         _installedCores = installedCores;
         _loading = false;
@@ -198,9 +206,13 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
       final installed = await _store.installedVersions();
       final installedCores = await _store.installedCoreVersions();
       if (!mounted) return;
+      final skippedCores = _store.skippedEntries
+          .where((entry) => entry.kind == 'cores')
+          .toList(growable: false);
       final changed = entries.length != _entries.length ||
           installed.length != _installed.length ||
           _store.coreEntries.length != _coreEntries.length ||
+          skippedCores.length != _skippedCores.length ||
           installedCores.length != _installedCores.length;
       if (!changed) return;
       setState(() {
@@ -208,6 +220,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
         _sectionEntries = _store.entriesInActiveSection;
         _marketTitle = _store.activeMarketSpec.displayName;
         _coreEntries = _store.coreEntries;
+        _skippedCores = skippedCores;
         _installed = installed;
         _installedCores = installedCores;
       });
@@ -235,9 +248,23 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
       if (!list.contains(name)) list.add(name);
     }
     // 核心库是索引里独立的 cores 段（不是插件分类）：有核心条目
-    // 才出这个分类，点进去只看核心（见 build 的核心库段）。
-    if (_coreEntries.isNotEmpty) list.add('核心库');
+    // （含严校验没过、挂红点列出的）才出这个分类，点进去只看
+    // 核心（见 build 的核心库段）。
+    if (_coreEntries.isNotEmpty || _skippedCores.isNotEmpty) {
+      list.add('核心库');
+    }
     return list;
+  }
+
+  /// 跳过账里 cores 段的可见条目：只按搜索词过滤。
+  List<MarketSkippedEntry> get _visibleSkippedCores {
+    final keyword = _keyword.trim().toLowerCase();
+    if (keyword.isEmpty) return _skippedCores;
+    return _skippedCores
+        .where((entry) =>
+            entry.id.toLowerCase().contains(keyword) ||
+            entry.reason.toLowerCase().contains(keyword))
+        .toList(growable: false);
   }
 
   /// 核心库段的可见条目：只按搜索词过滤（核心不归插件分类管）。
@@ -414,8 +441,13 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
     );
   }
 
-  /// 核心库一节（「全部插件」下的附节）：节头 + 核心卡网格。
-  Widget _sharedCoreSection(List<MarketCoreEntry> cores) {
+  /// 核心库一节（「全部插件」下的附节）：节头 + 核心卡网格 +
+  /// 跳过账红点行。命名 _sharedCoreSection 是为与上游「内核」
+  /// 通道的 _coreSection 并存（v4 适配笔），两节各走各链。
+  Widget _sharedCoreSection(
+    List<MarketCoreEntry> cores,
+    List<MarketSkippedEntry> skippedCores,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -436,8 +468,76 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
             ],
           ),
         ),
-        _coreGrid(cores),
+        if (cores.isNotEmpty) _coreGrid(cores),
+        if (skippedCores.isNotEmpty) _skippedCoreList(skippedCores),
       ],
+    );
+  }
+
+  /// 跳过账核心行：严校验没过的条目不许从市场消失——红点＋
+  /// 条目 id＋中文原因整行列出，没有安装键（校验不放松，
+  /// 它就是装不上，原因明示）。
+  Widget _skippedCoreList(List<MarketSkippedEntry> skipped) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in skipped)
+            Container(
+              key: ValueKey('core-market-skipped-${entry.id}'),
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(10),
+                border:
+                    Border.all(color: Colors.white.withValues(alpha: 0.06)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xFFFF5252),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          entry.id.isEmpty ? '（条目缺 id）' : entry.id,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                          ),
+                        ),
+                        Text(
+                          entry.reason,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            color: Color(0xFFFF8A80),
+                            height: 1.1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -687,6 +787,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
   Widget build(BuildContext context) {
     final visible = _visible;
     final cores = _visibleCores;
+    final skippedCores = _visibleSkippedCores;
     final coreMode = _category == '核心库';
     final installedEntries = _sectionEntries
         .where((entry) => _isInstalled(entry))
@@ -720,7 +821,7 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
               _coreSection()
             else if (coreMode)
               // 核心库分类：只铺核心卡，插件网格与已装插件列表不掺。
-              if (cores.isEmpty)
+              if (cores.isEmpty && skippedCores.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 22),
                   child: Center(
@@ -731,7 +832,14 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
                   ),
                 )
               else
-                _coreGrid(cores)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (cores.isNotEmpty) _coreGrid(cores),
+                    if (skippedCores.isNotEmpty)
+                      _skippedCoreList(skippedCores),
+                  ],
+                )
             else ...[
               if (visible.isEmpty)
                 const Padding(
@@ -746,8 +854,9 @@ class _PluginMarketSectionState extends State<PluginMarketSection> {
               else
                 _grid(visible),
               // 「全部插件」下附核心库一节（同一仓库、另一段）。
-              if (_category == '全部插件' && cores.isNotEmpty)
-                _sharedCoreSection(cores),
+              if (_category == '全部插件' &&
+                  (cores.isNotEmpty || skippedCores.isNotEmpty))
+                _sharedCoreSection(cores, skippedCores),
               if (installedEntries.isNotEmpty)
                 _installedBlock(installedEntries),
             ],
