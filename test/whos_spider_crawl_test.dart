@@ -24,18 +24,89 @@ import 'package:fqapp/services/drama_sites.dart';
 class _RecordingExecutor implements WhosDbExecutor {
   final List<String> statements = [];
 
-  @override
-  Future<void> execute(String sql) async => statements.add(sql);
+  /// 已插入的 videos 行（按 vod_id）：让 query 能如实回答
+  /// 「库里现状」——合并器靠它跳过未变行，实时写入后每笔
+  /// 增量并入都重查现状，无状态的假库会把已并入的行反复
+  /// 重插、计数失真（2026-12-05 实时写入后补的状态面）。
+  final Map<String, Map<String, Object?>> _videos = {};
 
   @override
-  Future<void> executeBatch(List<String> batch) async =>
-      statements.addAll(batch);
+  Future<void> execute(String sql) async => _record(sql);
+
+  @override
+  Future<void> executeBatch(List<String> batch) async {
+    for (final sql in batch) {
+      _record(sql);
+    }
+  }
+
+  void _record(String sql) {
+    statements.add(sql);
+    if (!sql.startsWith('INSERT OR REPLACE INTO videos')) return;
+    final values = _parseValues(sql);
+    if (values.length < 4) return;
+    _videos['${values[0]}'] = {
+      'vod_id': values[0],
+      'title': values[1],
+      'pic_url': values[2],
+      'm3u8_url': values[3],
+    };
+  }
+
+  /// 解析 VALUES (...) 里的字面量序（单引号字符串 '' 转义、
+  /// 裸数字），只取合并器回查要用的前几列。
+  static List<Object?> _parseValues(String sql) {
+    final start = sql.indexOf('VALUES (');
+    if (start < 0) return const [];
+    var i = start + 'VALUES ('.length;
+    final out = <Object?>[];
+    while (i < sql.length) {
+      final ch = sql[i];
+      if (ch == "'") {
+        final buf = StringBuffer();
+        i++;
+        while (i < sql.length) {
+          if (sql[i] == "'") {
+            if (i + 1 < sql.length && sql[i + 1] == "'") {
+              buf.write("'");
+              i += 2;
+            } else {
+              i++;
+              break;
+            }
+          } else {
+            buf.write(sql[i]);
+            i++;
+          }
+        }
+        out.add(buf.toString());
+      } else if (ch == ')') {
+        break;
+      } else if (ch == ',') {
+        i++;
+      } else {
+        final m = RegExp(r'^-?\d+').matchAsPrefix(sql, i);
+        if (m != null) {
+          out.add(int.parse(m.group(0)!));
+          i = m.end;
+        } else {
+          i++;
+        }
+      }
+    }
+    return out;
+  }
 
   @override
   Future<List<Map<String, Object?>>> query(
     String sql, [
     List<Object?>? arguments,
-  ]) async => const [];
+  ]) async {
+    if (sql.contains('FROM videos')) {
+      return _videos.values.map((r) => Map<String, Object?>.of(r)).toList();
+    }
+    return const [];
+  }
 
   @override
   Future<void> close() async {}

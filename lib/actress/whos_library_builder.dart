@@ -147,6 +147,10 @@ class WhosLibraryMerger {
     required String scopeLabel,
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
+    // 实时写入（用户 2026-12-05 令）：爬取中途的增量并入只写
+    // .db、不重导 .sql（全量导出贵、且中途导出的也不是终态）；
+    // 只有收尾那次并入才连 .sql 一起重导。
+    bool exportSql = true,
   }) async {
     final dbPath = WhosSavePath.dbPathOf(saveDir);
     final sqlPath = WhosSavePath.sqlPathOf(saveDir);
@@ -477,11 +481,26 @@ class WhosLibraryMerger {
       executor = null;
 
       // ---- .sql 随库重导：先导到 .part 再换名覆盖同一个
-      // 文件，导一半崩了不留截断的 .sql 当现行。 ----
+      // 文件，导一半崩了不留截断的 .sql 当现行。实时写入的
+      // 中途并入（exportSql=false）跳过这步，不算失败。 ----
       var sqlExported = false;
       String? sqlError;
       ActressExportStore? exportStore;
       try {
+        if (!exportSql) {
+          return WhosMergeResult(
+            ok: true,
+            dbPath: dbPath,
+            videosAdded: added,
+            videosUpdated: updated,
+            videosSkipped: skipped,
+            actressesAdded: actressesAdded,
+            linksAdded: linksAdded,
+            rankingRows: rankingRows,
+            frameRows: frameRows,
+            topicRows: topicRows,
+          );
+        }
         exportStore = await exportStoreFactory(dbPath);
         final partPath = '$sqlPath.part';
         final partFile = File(partPath);

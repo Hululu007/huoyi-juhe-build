@@ -480,6 +480,107 @@ class WhosCrawlService {
   int _runDone = 0;
   int _runTotal = 0;
 
+  /// 实时写入的累计账（用户 2026-12-05 令）：本轮各次增量
+  /// 并入的合计，收尾时与最后一次并入折成全轮口径上报。
+  WhosMergeResult? _liveTotal;
+
+  /// 折一笔增量并入进累计账：新增/更新类计数逐笔相加（各笔
+  /// 都是对当时库面的增量、互不重叠）；跳过数与排行/帧/专题
+  /// 行数是「暂存全量对库」的口径，取最新一笔即可。
+  void _foldLive(WhosMergeResult pass) {
+    final live = _liveTotal;
+    _liveTotal = live == null
+        ? pass
+        : WhosMergeResult(
+            ok: true,
+            dbPath: pass.dbPath,
+            videosAdded: live.videosAdded + pass.videosAdded,
+            videosUpdated: live.videosUpdated + pass.videosUpdated,
+            videosSkipped: pass.videosSkipped,
+            actressesAdded: live.actressesAdded + pass.actressesAdded,
+            linksAdded: live.linksAdded + pass.linksAdded,
+            rankingRows: pass.rankingRows,
+            frameRows: pass.frameRows,
+            topicRows: pass.topicRows,
+          );
+  }
+
+  /// 收尾并入与累计账折成全轮结果：计数口径同 [_foldLive]，
+  /// 路径/导出/错误以收尾这笔为准。
+  WhosMergeResult _foldFinal(WhosMergeResult finalPass) {
+    final live = _liveTotal;
+    if (live == null) return finalPass;
+    return WhosMergeResult(
+      ok: finalPass.ok,
+      error: finalPass.error,
+      dbPath: finalPass.dbPath,
+      sqlPath: finalPass.sqlPath,
+      videosAdded: live.videosAdded + finalPass.videosAdded,
+      videosUpdated: live.videosUpdated + finalPass.videosUpdated,
+      videosSkipped: finalPass.videosSkipped,
+      actressesAdded: live.actressesAdded + finalPass.actressesAdded,
+      linksAdded: live.linksAdded + finalPass.linksAdded,
+      rankingRows: finalPass.rankingRows,
+      frameRows: finalPass.frameRows,
+      topicRows: finalPass.topicRows,
+      sqlExported: finalPass.sqlExported,
+    );
+  }
+
+  /// 实时写入一笔（whos 路）：把暂存里已有的事实增量并进
+  /// 库，只写 .db 不重导 .sql。失败只打日志不中断爬取——
+  /// 暂存事实还在，收尾并入会全量补上（累积对键合并，
+  /// 重复并入无副作用）。
+  Future<void> _mergeLivePass(
+    WhosCrawlStore store,
+    String saveDir,
+    WhosCrawlSettings settings,
+  ) async {
+    final merger = WhosLibraryMerger(
+      executorFactory: _executorFactory,
+      exportStoreFactory: _exportStoreFactory,
+    );
+    final result = await merger.merge(
+      store: store,
+      saveDir: saveDir,
+      scopeLabel: _scopeLabel(settings),
+      exportSql: false,
+    );
+    if (!result.ok) {
+      _log('实时写入这笔没成（${result.error ?? '未知原因'}），不中断爬取，收尾时再补');
+      return;
+    }
+    _foldLive(result);
+    if (result.videosAdded > 0 ||
+        result.videosUpdated > 0 ||
+        result.actressesAdded > 0 ||
+        result.linksAdded > 0) {
+      _log(
+        '已实时写入库：作品新增 ${result.videosAdded} · 更新 '
+        '${result.videosUpdated} · 女优新增 ${result.actressesAdded}'
+        ' · 关联新增 ${result.linksAdded}（现在去演员库就能看到）',
+      );
+    }
+  }
+
+  /// 实时写入一笔（蜘蛛路）：同 [_mergeLivePass]，走蜘蛛
+  /// 合并器（无 .sql 导出这一步）。
+  Future<void> _mergeSpiderLive(WhosCrawlStore store, String saveDir) async {
+    final merger = WhosSpiderLibraryMerger(executorFactory: _executorFactory);
+    final result = await merger.merge(store: store, saveDir: saveDir);
+    if (!result.ok) {
+      _log('实时写入这笔没成（${result.error ?? '未知原因'}），不中断爬取，收尾时再补');
+      return;
+    }
+    _foldLive(result);
+    if (result.videosAdded > 0 || result.videosUpdated > 0) {
+      _log(
+        '已实时写入库：作品新增 ${result.videosAdded} · 更新 '
+        '${result.videosUpdated}（现在去演员库就能看到）',
+      );
+    }
+  }
+
   void _phaseBegin(WhosCrawlPhase phase, int total) {
     _phaseProgress[phase] = WhosPhaseProgress(
       phase: phase,
@@ -616,43 +717,74 @@ class WhosCrawlService {
     _phaseProgress.clear();
     _runDone = 0;
     _runTotal = 0;
+    _liveTotal = null;
     final mode = settings.mode;
 
+    // 实时写入（用户 2026-12-05 令）：每个阶段一爬完就增量
+    // 并入一次库，不等全部阶段跑完；早停出口也会先收尾
+    // 并入再收工（见 _stopEarly）。
     if (mode == WhosCrawlMode.actress) {
       if (!await _phaseActressPages(settings, store, onlyActress: true)) {
-        { _stopEarly(); return; }
+        { await _stopEarly(store, saveDir, settings); return; }
       }
+      await _mergeLivePass(store, saveDir, settings);
     } else {
       final wantVideos =
           mode == WhosCrawlMode.full || settings.catVideoLibrary;
       if (wantVideos) {
-        if (!await _phaseVideos(settings, store)) { _stopEarly(); return; }
-        if (!await _phaseDetails(store)) { _stopEarly(); return; }
+        if (!await _phaseVideos(settings, store)) {
+          await _stopEarly(store, saveDir, settings);
+          return;
+        }
+        await _mergeLivePass(store, saveDir, settings);
+        if (!await _phaseDetails(store)) {
+          await _stopEarly(store, saveDir, settings);
+          return;
+        }
+        await _mergeLivePass(store, saveDir, settings);
       }
       if (mode == WhosCrawlMode.full) {
-        if (!await _phaseActressIndex(store)) { _stopEarly(); return; }
-        if (!await _phaseActressPages(settings, store)) {
-          { _stopEarly(); return; }
+        if (!await _phaseActressIndex(store)) {
+          await _stopEarly(store, saveDir, settings);
+          return;
         }
+        await _mergeLivePass(store, saveDir, settings);
+        if (!await _phaseActressPages(settings, store)) {
+          { await _stopEarly(store, saveDir, settings); return; }
+        }
+        await _mergeLivePass(store, saveDir, settings);
       }
       final wantRanking =
           mode == WhosCrawlMode.full || settings.catRankingSubs.isNotEmpty;
       if (wantRanking) {
-        if (!await _phaseRanking(settings, store)) { _stopEarly(); return; }
+        if (!await _phaseRanking(settings, store)) {
+          await _stopEarly(store, saveDir, settings);
+          return;
+        }
+        await _mergeLivePass(store, saveDir, settings);
       }
       final wantFrames =
           mode == WhosCrawlMode.full || settings.catFrameDims.isNotEmpty;
       if (wantFrames) {
-        if (!await _phaseFrames(settings, store)) { _stopEarly(); return; }
+        if (!await _phaseFrames(settings, store)) {
+          await _stopEarly(store, saveDir, settings);
+          return;
+        }
+        await _mergeLivePass(store, saveDir, settings);
       }
       final wantTopics =
           mode == WhosCrawlMode.full || settings.catTopicCats.isNotEmpty;
       if (wantTopics) {
-        if (!await _phaseTopics(settings, store)) { _stopEarly(); return; }
+        if (!await _phaseTopics(settings, store)) {
+          await _stopEarly(store, saveDir, settings);
+          return;
+        }
+        await _mergeLivePass(store, saveDir, settings);
       }
     }
 
-    // 落库：把工作区全部事实并进单库（累积合并）。
+    // 收尾落库：把工作区全部事实并进单库（累积合并）并重导
+    // .sql；上报口径＝各笔实时写入累计＋这笔收尾（_foldFinal）。
     _phaseBegin(WhosCrawlPhase.build, 1);
     final merger = WhosLibraryMerger(
       executorFactory: _executorFactory,
@@ -677,31 +809,32 @@ class WhosCrawlService {
     );
     _phaseTick(WhosCrawlPhase.build);
     if (_cancelled) return _finishCancelled();
+    final report = _foldFinal(result);
     if (result.ok && _failedTasks > 0) {
-      _log('落库完成：${result.summaryZh}');
+      _log('落库完成：${report.summaryZh}');
       _setState(
         state.value.copyWith(
           runState: WhosCrawlRunState.failed,
-          mergeResult: result,
+          mergeResult: report,
           error:
               '有 $_failedTasks 项没取到（已保留断点、没取到的下次自动重取）；'
-              '已取到的部分已并进库：${result.summaryZh}。',
+              '已取到的部分已并进库：${report.summaryZh}。',
         ),
       );
       _log('本轮收工：$_failedTasks 项未取到，下轮重取。');
     } else if (result.ok) {
-      _log('落库完成：${result.summaryZh}');
+      _log('落库完成：${report.summaryZh}');
       if (result.error != null) _log(result.error!);
       _setState(
         state.value.copyWith(
           runState: WhosCrawlRunState.completed,
-          mergeResult: result,
+          mergeResult: report,
           message:
-              '爬取完成，库已更新：${result.summaryZh}。'
-              '文件在 ${result.dbPath}',
+              '爬取完成，库已更新：${report.summaryZh}。'
+              '文件在 ${report.dbPath}',
         ),
       );
-      _log('全部完成。库文件：${result.dbPath}');
+      _log('全部完成。库文件：${report.dbPath}');
     } else {
       _setState(
         state.value.copyWith(
@@ -774,6 +907,7 @@ class WhosCrawlService {
     _phaseProgress.clear();
     _runDone = 0;
     _runTotal = 0;
+    _liveTotal = null;
     final siteId = settings.targetSiteId;
     final siteName = settings.targetSiteName;
     final engine = settings.targetEngine;
@@ -830,6 +964,7 @@ class WhosCrawlService {
       );
       _phaseTick(WhosCrawlPhase.videos);
       _log('按女优走站内搜索「$name」：取到 ${records.length} 条，已暂存');
+      await _mergeSpiderLive(store, saveDir);
     } else {
       if (settings.mode == WhosCrawlMode.category) {
         _log('按分类模式：勾选面是 whos 站内结构，蜘蛛站按它自己的全部分类爬');
@@ -902,49 +1037,59 @@ class WhosCrawlService {
         if (fetched >= pageLimit) {
           _log('分类「${category.name}」已达本轮页上限 $pageLimit 页，余下下轮续爬');
         }
+        // 实时写入：一个分类爬完就并入一次库，不等全站爬完。
+        await _mergeSpiderLive(store, saveDir);
       }
     }
 
-    if (_cancelled) return _finishCancelled();
+    if (_cancelled) {
+      // 取消也先把已暂存的并入再收工（蜘蛛合并器无导出
+      // 步骤，实时并入即收尾口径）。
+      await _mergeSpiderLive(store, saveDir);
+      return _finishCancelled();
+    }
     if (aborted) {
+      await _mergeSpiderLive(store, saveDir);
       _failSpider(
         '「$siteName」的蜘蛛接口连续取数失败，已停下（多半是网络'
-        '不通或站本身打不开）。已取到的都存好了，恢复后点「继续'
+        '不通或站本身打不开）。已取到的都已写入库，恢复后点「继续'
         '爬取」会从断点接着爬。',
       );
       return;
     }
 
-    // 落库：蜘蛛暂存并进同一个库（来源如实记站 id）。
+    // 收尾落库：蜘蛛暂存并进同一个库（来源如实记站 id）；
+    // 上报口径＝各笔实时写入累计＋这笔收尾（_foldFinal）。
     _phaseBegin(WhosCrawlPhase.build, 1);
     final merger = WhosSpiderLibraryMerger(executorFactory: _executorFactory);
     final result = await merger.merge(store: store, saveDir: saveDir);
     _phaseTick(WhosCrawlPhase.build);
     if (_cancelled) return _finishCancelled();
+    final report = _foldFinal(result);
     if (result.ok && _failedTasks > 0) {
-      _log('落库完成：${result.summaryZh}');
+      _log('落库完成：${report.summaryZh}');
       _setState(
         state.value.copyWith(
           runState: WhosCrawlRunState.failed,
-          mergeResult: result,
+          mergeResult: report,
           error:
               '有 $_failedTasks 页没取到（已保留断点、没取到的下次自动重取）；'
-              '已取到的部分已并进库：${result.summaryZh}。',
+              '已取到的部分已并进库：${report.summaryZh}。',
         ),
       );
       _log('本轮收工：$_failedTasks 页未取到，下轮重取。');
     } else if (result.ok) {
-      _log('落库完成：${result.summaryZh}');
+      _log('落库完成：${report.summaryZh}');
       _setState(
         state.value.copyWith(
           runState: WhosCrawlRunState.completed,
-          mergeResult: result,
+          mergeResult: report,
           message:
-              '爬取完成（$engineLabel），库已更新：${result.summaryZh}。'
-              '文件在 ${result.dbPath}',
+              '爬取完成（$engineLabel），库已更新：${report.summaryZh}。'
+              '文件在 ${report.dbPath}',
         ),
       );
-      _log('全部完成。库文件：${result.dbPath}');
+      _log('全部完成。库文件：${report.dbPath}');
     } else {
       _setState(
         state.value.copyWith(
@@ -957,8 +1102,32 @@ class WhosCrawlService {
     }
   }
 
-  /// 阶段提前收工的统一出口：分清取消/网络中断/普通失败留续。
-  bool _stopEarly() {
+  /// 阶段提前收工的统一出口：先把已暂存的事实收尾并入
+  /// （带 .sql 重导）再分清取消/网络中断/普通失败留续——
+  /// 实时写入令下，早停也不许把这轮爬到的只留在暂存里。
+  /// 收尾并入不吃取消旗：用户取消的是爬取，保存要写完。
+  Future<bool> _stopEarly(
+    WhosCrawlStore store,
+    String saveDir,
+    WhosCrawlSettings settings,
+  ) async {
+    final merger = WhosLibraryMerger(
+      executorFactory: _executorFactory,
+      exportStoreFactory: _exportStoreFactory,
+    );
+    final result = await merger.merge(
+      store: store,
+      saveDir: saveDir,
+      scopeLabel: _scopeLabel(settings),
+      isCancelled: () => false,
+    );
+    if (result.ok) {
+      _liveTotal = _foldFinal(result);
+      _log('收尾写入完成：${_liveTotal!.summaryZh}');
+      if (result.error != null) _log(result.error!);
+    } else {
+      _log('收尾写入没成：${result.error ?? ''}（暂存还在，下轮会补）');
+    }
     if (_cancelled) {
       _finishCancelled();
     } else if (_abortedByNetwork()) {
@@ -969,6 +1138,7 @@ class WhosCrawlService {
       _setState(
         state.value.copyWith(
           runState: WhosCrawlRunState.failed,
+          mergeResult: _liveTotal,
           error: '有些页没取到（已保留断点，没取到的页下次自动重取）。网络恢复后点继续爬取。',
         ),
       );
