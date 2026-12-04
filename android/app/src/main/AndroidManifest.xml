@@ -97,14 +97,9 @@
                 <data android:mimeType="application/java-archive"/>
             </intent-filter>
         </activity>
-        <!-- 核心库导入「立即重启生效」交接：独立进程保活，杀主进程后拉起主界面。 -->
-        <activity
-            android:name=".CoreRestartActivity"
-            android:exported="false"
-            android:process=":core_restart"
-            android:taskAffinity="${applicationId}.core_restart"
-            android:excludeFromRecents="true"
-            android:theme="@style/LaunchTheme"/>
+        <!-- 核心库导入「立即重启生效」交接与换核交接共用上方 .CoreRestartActivity
+             （属性逐字相同，换底合并时两边各带一份、lint 判重复注册致命，
+             2026-12-04 删此重复份）。 -->
         <!-- 变身包桌面图标别名组：与 lib/services/transform/
              transform_icon_switcher.dart 的 knownIconAliases 一一
              对应，改一处必须改另一处。恰好一个 enabled=true。 -->
