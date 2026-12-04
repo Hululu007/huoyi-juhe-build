@@ -117,6 +117,92 @@ class SettingsGroupCard extends StatelessWidget {
   }
 }
 
+/// 设置首页的分类网格卡（2026-12-04 真机五报件五：设置按
+/// 网格卡片分类）。自带卡面——填充/描边/圆角与
+/// [SettingsGroupCard] 同一套 token，不靠默认容器色，
+/// 设置页的深色渐变底上明暗两主题都成立。内容：图标砖
+/// ＋类名＋一句摘要，静态项数已知时带「N 项」。
+class SettingsCategoryCard extends StatelessWidget {
+  const SettingsCategoryCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.itemCount,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  /// 分类内设置项数；整页直达型分类（pageBuilder）传 null 不显示。
+  final int? itemCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: moyiDarkCardFill,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(SettingsGroupCard.radius),
+        side: const BorderSide(color: moyiDarkCardBorder, width: 0.6),
+      ),
+      child: HomePressable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SettingsGroupCard.radius),
+        semanticLabel: '$title，$subtitle',
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: moyiSheetCardFill,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 20, color: moyiGold),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Expanded(
+                child: Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: moyiMutedOnDark,
+                  ),
+                ),
+              ),
+              if (itemCount != null && itemCount! > 0)
+                Text(
+                  '$itemCount 项',
+                  style: const TextStyle(fontSize: 11.5, color: moyiGold),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 一行设置：可选图标 / 38dp 图标砖 + 标题 + 副标题 + 尾部控件。
 ///
 /// 尾部三选一：

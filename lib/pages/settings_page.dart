@@ -325,22 +325,46 @@ class _SettingsPageBody extends StatelessWidget {
       title: '设置',
       body: isWindowsDesktop
           ? DesktopSettingsBody(categories: categories)
-          : ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              children: [
-                SettingsGroupCard(
-                  children: [
-                    for (final cat in categories)
-                      SettingsRow(
-                        icon: cat.icon,
-                        iconTile: true,
-                        title: cat.title,
-                        subtitle: cat.subtitle,
-                        onTap: () => _openCategory(context, cat),
-                      ),
-                  ],
-                ),
-              ],
+          // 件五定版（2026-12-04 用户令「设置按照网格卡片
+          // 分类」）：手机面改两列分类网格卡——每卡一个分类
+          // （图标＋类名＋摘要＋项数），点卡进该分类的设置
+          // 列表（_openCategory 与原行点击同一落点）；分类
+          // 集合、归属与每项行为/存取键一概不动，纯呈现重组。
+          // 用 Wrap 全量排布（分类就十几张卡，不走懒构建，
+          // 与原单卡列表全量渲染的口径一致）。
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final cardWidth = (constraints.maxWidth - 32 - 12) / 2;
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (final cat in categories)
+                        SizedBox(
+                          width: cardWidth,
+                          height: 158,
+                          child: SettingsCategoryCard(
+                            key: ValueKey('settings-category-${cat.title}'),
+                            icon: cat.icon,
+                            title: cat.title,
+                            subtitle: cat.subtitle,
+                            itemCount: cat.pageBuilder != null
+                                ? null
+                                : (cat.itemsBuilder?.call(context) ??
+                                          cat.items)
+                                      .length,
+                            onTap: () => _openCategory(context, cat),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
             ),
     );
   }
