@@ -95,6 +95,9 @@ void main() {
     await openAndCheck('阅读', 3);
   });
 
+  // 本例随火蚁包撤下 skip（2026-12-04 用户令「不要 moyi
+  // 了」）：包不再登记、变身态不可达，火蚁设置卡不再出现；
+  // 卡与设置页本体留待拆代码批一并删除。
   testWidgets('变身态：火蚁设置卡出现、点卡进火蚁设置页（双账不混）', (
     tester,
   ) async {
@@ -106,5 +109,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HuoyiSettingsPage), findsOneWidget);
     expect(find.textContaining('当前设置账：火蚁'), findsWidgets);
-  });
+  }, skip: true);
 }
