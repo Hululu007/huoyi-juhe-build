@@ -961,7 +961,9 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
             children: [
               Expanded(
                 child: Text(
-                  state.runTotal > 0
+                  state.paused
+                      ? '已暂停 · 已爬 ${state.runDone} / 共 ${state.runTotal} 页$pct'
+                      : state.runTotal > 0
                       ? '已爬 ${state.runDone} / 共 ${state.runTotal} 页$pct'
                       : '还没开始',
                   style: const TextStyle(
@@ -1090,14 +1092,21 @@ class _WhosCrawlWindowState extends State<_WhosCrawlWindow> {
     final controller = WhosCrawlWindowController.instance;
     return Row(
       children: [
-        if (state.running)
+        if (state.running) ...[
+          XpSilverButton(
+            label: state.paused ? '继续' : '暂停',
+            width: 96,
+            onTap: state.paused ? _service.resume : _service.pause,
+            buttonKey: const ValueKey('whos-pause'),
+          ),
+          const SizedBox(width: 10),
           XpSilverButton(
             label: '取消爬取',
             width: 116,
             onTap: _service.cancel,
             buttonKey: const ValueKey('whos-cancel'),
-          )
-        else ...[
+          ),
+        ] else ...[
           XpSilverButton(
             label: state.hasResumableWork ? '继续爬取' : '开始爬取',
             width: 116,

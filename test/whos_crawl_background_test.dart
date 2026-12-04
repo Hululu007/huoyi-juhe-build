@@ -60,6 +60,42 @@ class RecordingBridge extends ImportForegroundBridge {
   Future<bool> confirmRunning() async => confirmResult;
 }
 
+/// 列表页逐页手动放行的取页器：每页先挂起，测试按页
+/// release；详情页即时回。用来钉死暂停闸的时序。
+class GatedFetcher implements WhosSourceFetcher {
+  final List<String> calls = [];
+  final Map<String, Completer<String?>> _gates = {};
+
+  @override
+  Future<String?> fetch(String targetUrl, {required int minLength}) {
+    calls.add(targetUrl);
+    final last = targetUrl.split('/').last;
+    // 详情页 /videos/<番号> 即时回；列表页 /videos 与
+    // /videos/page-N 挂闸（page-N 别误判成详情）。
+    if (targetUrl.contains('/videos/') && !last.startsWith('page-')) {
+      return Future.value(detailPage(last, '详情标题'));
+    }
+    final c = Completer<String?>();
+    _gates[targetUrl] = c;
+    return c.future;
+  }
+
+  void release(String url) {
+    final page = url.endsWith('/videos')
+        ? 1
+        : int.parse(url.split('page-').last);
+    _gates[url]?.complete(
+      videosPage('abc-00$page', vectorCipher, '标题$page'),
+    );
+  }
+
+  void releaseAll() {
+    for (final url in _gates.keys.toList()) {
+      if (!_gates[url]!.isCompleted) release(url);
+    }
+  }
+}
+
 /// 列表页慢回（900ms，越过保活确认的 800ms 门槛、触发一次
 /// 进度发布）、详情页永远挂起的假取页器（让爬取停在进行中）。
 class SlowThenHangFetcher implements WhosSourceFetcher {
@@ -169,5 +205,77 @@ void main() {
     service.cancel();
     fetcher.releaseAll();
     await run;
+  });
+
+  WhosCrawlSettings sixPageSettings() => WhosCrawlSettings(
+    mode: WhosCrawlMode.category,
+    catVideoLibrary: true,
+    catRankingSubs: {},
+    catFrameDims: {},
+    catTopicCats: {},
+    videoStartPage: 1,
+    videoPageLimit: 6,
+  );
+
+  Future<void> waitCalls(GatedFetcher fetcher, int n) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (fetcher.calls.length < n) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TestFailure('等取页到 $n 次超时，实际 ${fetcher.calls}');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  }
+
+  test('暂停：手头页处理完停在闸口、不取新页；继续后跑完', () async {
+    final fetcher = GatedFetcher();
+    final service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (p) => FfiWhosDbExecutor.open(p),
+      exportStoreFactory: (p) => FfiExportStore.open(p),
+      supportDirProvider: () async => supportDir,
+      foreground: RecordingBridge(),
+    );
+
+    final run = service.start(sixPageSettings());
+    // 3 个工人各占一页（1/2/3 页都挂起中）。
+    await waitCalls(fetcher, 3);
+    service.pause();
+    expect(service.state.value.paused, isTrue);
+    fetcher.release('https://whos.tv/videos');
+    fetcher.release('https://whos.tv/videos/page-2');
+    fetcher.release('https://whos.tv/videos/page-3');
+    // 闸口生效：等一会儿，4/5/6 页不许被取。
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(fetcher.calls, hasLength(3), reason: '暂停中不许取新页');
+
+    service.resume();
+    expect(service.state.value.paused, isFalse);
+    await waitCalls(fetcher, 6);
+    fetcher.releaseAll();
+    await run.timeout(const Duration(seconds: 15));
+    expect(service.state.value.runState, WhosCrawlRunState.completed);
+    expect(service.state.value.paused, isFalse);
+  });
+
+  test('暂停中取消：闸口放行、任务落取消终局不挂死', () async {
+    final fetcher = GatedFetcher();
+    final service = whosCrawlServiceForTest(
+      fetcher: fetcher,
+      executorFactory: (p) => FfiWhosDbExecutor.open(p),
+      exportStoreFactory: (p) => FfiExportStore.open(p),
+      supportDirProvider: () async => supportDir,
+      foreground: RecordingBridge(),
+    );
+
+    final run = service.start(sixPageSettings());
+    await waitCalls(fetcher, 3);
+    service.pause();
+    fetcher.releaseAll();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    service.cancel();
+    await run.timeout(const Duration(seconds: 15));
+    expect(service.state.value.runState, WhosCrawlRunState.cancelled);
+    expect(service.state.value.paused, isFalse);
   });
 }

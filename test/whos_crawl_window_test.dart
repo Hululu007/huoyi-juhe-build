@@ -275,6 +275,41 @@ void main() {
     expect(find.text('一键爬取 whos 女优库'), findsOneWidget);
   });
 
+  testWidgets('进行中可暂停/继续：按钮切换、状态行显示已暂停', (tester) async {
+    await pumpWindow(tester);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('whos-start')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('whos-start')));
+    await pumpUntil(tester, () => service.state.value.running);
+    await tester.pump();
+
+    // 进行中：暂停钮在位。
+    expect(find.byKey(const ValueKey('whos-pause')), findsOneWidget);
+    expect(find.text('暂停'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('whos-pause')));
+    await tester.pump();
+    expect(service.state.value.paused, isTrue);
+    expect(find.text('继续'), findsOneWidget);
+    expect(find.textContaining('已暂停 ·'), findsOneWidget);
+    // 暂停不是收工：取消钮仍在、开始钮不在。
+    expect(find.byKey(const ValueKey('whos-cancel')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whos-start')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('whos-pause')));
+    await tester.pump();
+    expect(service.state.value.paused, isFalse);
+    expect(find.text('暂停'), findsOneWidget);
+
+    // 收尾：取消 + 放行挂起取页，服务落取消终局。
+    await tester.tap(find.byKey(const ValueKey('whos-cancel')));
+    await tester.pump();
+    fetcher.releaseAll();
+    await pumpUntil(tester, () => !service.state.value.running);
+    expect(service.state.value.runState, WhosCrawlRunState.cancelled);
+  });
+
   testWidgets('爬取进行中设置区锁住；关窗任务照跑；取消后解锁', (tester) async {
     await pumpWindow(tester);
 

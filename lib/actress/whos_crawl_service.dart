@@ -63,6 +63,7 @@ class WhosCrawlState {
     this.saveDir = '',
     this.hasResumableWork = false,
     this.storeSummary = '',
+    this.paused = false,
   });
 
   final WhosCrawlRunState runState;
@@ -76,6 +77,11 @@ class WhosCrawlState {
   final String saveDir;
   final bool hasResumableWork;
   final String storeSummary;
+
+  /// 暂停中（任务还活着、只是停在闸口不再取下一页）：
+  /// 与 cancelled/completed 等终局状态分开记，恢复靠
+  /// 服务原地放行，不走断点续爬那条路。
+  final bool paused;
 
   bool get running => runState == WhosCrawlRunState.running;
 
@@ -94,6 +100,7 @@ class WhosCrawlState {
     String? saveDir,
     bool? hasResumableWork,
     String? storeSummary,
+    bool? paused,
     bool clearError = false,
     bool clearMergeResult = false,
   }) {
@@ -109,6 +116,7 @@ class WhosCrawlState {
       saveDir: saveDir ?? this.saveDir,
       hasResumableWork: hasResumableWork ?? this.hasResumableWork,
       storeSummary: storeSummary ?? this.storeSummary,
+      paused: paused ?? this.paused,
     );
   }
 }
@@ -273,7 +281,48 @@ class WhosCrawlService {
   void cancel() {
     if (!state.value.running) return;
     _cancelRequested = true;
+    // 暂停闸一并放行：停在闸口的工人先醒过来，看见取消
+    // 标志才退得出，不然暂停中取消会挂死在闸上。
+    final gate = _pauseGate;
+    _pauseGate = null;
+    gate?.complete();
     _log('收到取消，正在停…');
+  }
+
+  bool _pauseRequested = false;
+  Completer<void>? _pauseGate;
+
+  /// 暂停：手头这一页/条处理完就停住、不再取下一页；任
+  /// 务本体与进度都在，点「继续」原地接着爬。与「取消」
+  /// 的区别：暂停不收工、不落终局，断点续爬是另一条路
+  /// （取消/关窗/重启后靠落盘断点续）。
+  void pause() {
+    if (!state.value.running || _pauseRequested) return;
+    _pauseRequested = true;
+    _pauseGate = Completer<void>();
+    _setState(state.value.copyWith(paused: true));
+    _log('已暂停（手头这一页处理完就停住，点「继续」接着爬）。');
+  }
+
+  /// 继续（暂停的原地恢复）：放行闸口，工人们接着取页。
+  void resume() {
+    if (!_pauseRequested) return;
+    _pauseRequested = false;
+    _setState(state.value.copyWith(paused: false));
+    _log('继续爬取。');
+    final gate = _pauseGate;
+    _pauseGate = null;
+    gate?.complete();
+  }
+
+  /// 闸口：暂停期间所有取页路径在此等放行（无定时器，
+  /// 靠 resume/cancel 完成闸门——窗口假时钟单测不怕悬挂）。
+  Future<void> _waitWhilePaused() async {
+    while (_pauseRequested && !_cancelled) {
+      final gate = _pauseGate;
+      if (gate == null) break;
+      await gate.future;
+    }
   }
 
   /// 后台保活确认（用户令「要支持小化后台运行」）：前台服务
@@ -333,6 +382,8 @@ class WhosCrawlService {
     }
     await settings.save();
     _cancelRequested = false;
+    _pauseRequested = false;
+    _pauseGate = null;
     _consecutiveFailures = 0;
     _failedTasks = 0;
     final store = await _openStore();
@@ -343,6 +394,7 @@ class WhosCrawlService {
         runDone: 0,
         runTotal: 0,
         saveDir: saveDir,
+        paused: false,
         clearError: true,
         clearMergeResult: true,
       ),
@@ -387,10 +439,15 @@ class WhosCrawlService {
           resultFail: 'whos 爬取已停',
         ),
       );
+      _pauseRequested = false;
+      final gate = _pauseGate;
+      _pauseGate = null;
+      gate?.complete();
       _setState(
         state.value.copyWith(
           hasResumableWork: await store.hasWork(),
           storeSummary: _summaryOf(store),
+          paused: false,
         ),
       );
     }
@@ -498,6 +555,8 @@ class WhosCrawlService {
     var cursor = 0;
     Future<void> worker() async {
       while (true) {
+        if (_cancelled) return;
+        await _waitWhilePaused();
         if (_cancelled) return;
         if (_consecutiveFailures >= networkAbortThreshold) return;
         final index = cursor++;
@@ -792,6 +851,8 @@ class WhosCrawlService {
         var fetched = 0;
         var page = startPage;
         while (fetched < pageLimit) {
+          if (_cancelled) break outer;
+          await _waitWhilePaused();
           if (_cancelled) break outer;
           if (aborted) break outer;
           final key = WhosCrawlStore.spiderPageKey(siteId, category.id, page);
