@@ -131,8 +131,13 @@ class PanScrapeService {
           await cache.byItem(itemKey) ??
           await cache.byIdentity(identity.stableKey);
       if (cached != null) {
-        final age = _nowMs() - cached.atMs;
-        if (!cached.isNegative && age < settings.cacheTtl.inMilliseconds) {
+        // 正记录不再按龄过期（2026-12-04 四端同修）：原来
+        // 30 天 TTL 一到，已刮好进了媒体库的条目打开又被
+        // 自动重刮——用户口径是刮过就算数。重刮只发生在
+        // 改名/换内容（条目键或识别钥匙变了、自然未命中）
+        // 与手动强刮（force）。负记录仍按负缓存 TTL：到
+        // 期重试，给新入库/站点恢复留机会。
+        if (!cached.isNegative) {
           return _outcome(
             identity,
             cached.meta,
@@ -140,8 +145,8 @@ class PanScrapeService {
             visited: const [],
           );
         }
-        if (cached.isNegative &&
-            age < settings.negativeCacheTtl.inMilliseconds) {
+        final age = _nowMs() - cached.atMs;
+        if (age < settings.negativeCacheTtl.inMilliseconds) {
           return _outcome(identity, null, fromCache: true, visited: const []);
         }
       }

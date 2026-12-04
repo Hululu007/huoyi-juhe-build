@@ -455,15 +455,40 @@ class PanScrapePrefsCache implements PanScrapeCache {
     );
     if (identityKey.isNotEmpty) _identityIndex![identityKey] = itemKey;
     while (_items!.length > maxEntries) {
-      final oldest = _items!.entries.reduce(
-        (a, b) => a.value.atMs <= b.value.atMs ? a : b,
-      );
-      _items!.remove(oldest.key);
-      if (oldest.value.identityKey.isNotEmpty) {
-        _identityIndex!.remove(oldest.value.identityKey);
+      final victim = _evictionVictim();
+      _items!.remove(victim.key);
+      if (victim.value.identityKey.isNotEmpty) {
+        _identityIndex!.remove(victim.value.identityKey);
       }
     }
     await _persist();
+  }
+
+  /// 容量淘汰顺序（2026-12-04 四端同修）：负记录先走（本
+  /// 来就会到期重试），其次未归档的正记录按最旧，已归档
+  /// （进了媒体库）的正记录最后才动——媒体库条目的刮削
+  /// 记录不许被容量淘汰悄悄抹掉、日后又整条重刮。
+  MapEntry<String, PanScrapeCacheRecord> _evictionVictim() {
+    MapEntry<String, PanScrapeCacheRecord>? oldestNegative;
+    MapEntry<String, PanScrapeCacheRecord>? oldestUnarchived;
+    MapEntry<String, PanScrapeCacheRecord>? oldestAny;
+    for (final entry in _items!.entries) {
+      if (oldestAny == null || entry.value.atMs < oldestAny.value.atMs) {
+        oldestAny = entry;
+      }
+      if (entry.value.isNegative) {
+        if (oldestNegative == null ||
+            entry.value.atMs < oldestNegative.value.atMs) {
+          oldestNegative = entry;
+        }
+      } else if (entry.value.archivedCategory.isEmpty) {
+        if (oldestUnarchived == null ||
+            entry.value.atMs < oldestUnarchived.value.atMs) {
+          oldestUnarchived = entry;
+        }
+      }
+    }
+    return (oldestNegative ?? oldestUnarchived ?? oldestAny)!;
   }
 
   @override

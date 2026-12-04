@@ -89,7 +89,9 @@ class PanScrapeSettings {
   /// 竖版海报优先（海报墙卡片 5:7，调查 §4.4）。
   final bool preferVerticalPoster;
 
-  /// 正缓存时长：刮成结果落库缓存、增量刮不重复（§4.6）。
+  /// 正缓存时长（历史字段）：2026-12-04 四端同修起正记录
+  /// 不再按龄过期（刮过就算数），本字段只保留作设置存档
+  /// 兼容、不再参与命中判定；负缓存仍走 negativeCacheTtl。
   final Duration cacheTtl;
 
   /// 负缓存时长：刮不到的条目隔这段时间才重试（§4.6
