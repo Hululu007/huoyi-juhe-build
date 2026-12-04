@@ -180,7 +180,10 @@ jobs:
           # not the floating `stable` channel: a new stable must not silently
           # change the toolchain a release was built with. Bump deliberately.
           toolchain: '1.99.1'
-          targets: aarch64-linux-android, armv7-linux-androideabi
+          # x86_64-linux-android is built unconditionally by
+          # scripts/build_rust_backend.sh (emulator target); without it the
+          # backend step dies on a missing target after both ARM targets pass.
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
           components: rustfmt, clippy
 
       - name: Cache the Cargo build
