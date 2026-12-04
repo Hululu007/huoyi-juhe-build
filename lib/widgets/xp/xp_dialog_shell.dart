@@ -44,9 +44,13 @@ class XpDialogShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 底色用 Material 铺不用 ColoredBox：内容里有 ListTile
+    // 系（单选/复选行）时，ColoredBox 会挡住它的底色与水波
+    // 纹、框架直接断言报错（听书变速引擎选择框实证）；Material
+    // 同色同形，多给一层它要的绘制面。
     Widget body = contentColor == null
         ? child
-        : Container(color: contentColor, child: child);
+        : Material(color: contentColor, child: child);
     if (maxHeight != null) {
       body = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight!),

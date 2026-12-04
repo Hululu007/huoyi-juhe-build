@@ -12,6 +12,7 @@ import 'package:fqapp/services/live_sleep_timer.dart';
 import 'package:fqapp/services/live_sources.dart';
 import 'package:fqapp/services/live_subscriptions.dart';
 import 'package:fqapp/services/platform_channel.dart';
+import 'package:fqapp/widgets/xp/xp_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 直播第 4 包（导入 + 设置接线）验证：
@@ -117,6 +118,31 @@ void main() {
   Future<void> drainRetireTimer(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 31));
+  }
+
+  /// 点「切换直播源」开选源弹窗。_pickSource 开口先等站点库
+  /// 装载就绪（2026-11-29 起，真 IO 一程：测试环境没给
+  /// path_provider 通道、装载会静默落空，但那一程本身是真
+  /// 异步，假时钟的 pumpAndSettle 等不到它完、弹窗就不开）
+  /// ——老测试写于开口加这程之前、一直卡在这里。改法：点钮
+  /// 后轮流给真异步窗口（runAsync 小睡）＋pump，直到弹窗
+  /// 在位为止。
+  Future<void> openSourcePicker(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('切换直播源'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.pump();
+      if (find
+          .byKey(const ValueKey('site-picker-dialog'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.pumpAndSettle();
+        return;
+      }
+    }
+    await tester.pumpAndSettle();
   }
 
   Future<void> scrollPickerIntoView(
@@ -301,7 +327,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
         find.descendant(
-          of: find.byType(AlertDialog),
+          // 远程导入框早已换成 XP 皮的 XpAlertDialog，
+          // 不是原生 AlertDialog（测试旧口径一直找不到框）。
+          of: find.byType(XpAlertDialog),
           matching: find.byType(TextField),
         ),
         'https://example.com/list.m3u',
@@ -335,8 +363,7 @@ void main() {
         fileName: 'a.m3u',
       );
       await pumpUnlocked(tester);
-      await tester.tap(find.byTooltip('切换直播源'));
-      await tester.pumpAndSettle();
+      await openSourcePicker(tester);
       final row = find.byKey(ValueKey('site-picker-row-${sub.sourceId}'));
       await scrollPickerIntoView(tester, row);
       await tester.pumpAndSettle();
@@ -360,8 +387,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('live-import-local')));
       expect(await pumpUntil(tester, find.text('导入频道甲')), isTrue);
       final sub = LiveSubscriptionStore.instance.items.single;
-      await tester.tap(find.byTooltip('切换直播源'));
-      await tester.pumpAndSettle();
+      await openSourcePicker(tester);
       final row = find.byKey(ValueKey('site-picker-row-${sub.sourceId}'));
       await scrollPickerIntoView(tester, row);
       await tester.pumpAndSettle();

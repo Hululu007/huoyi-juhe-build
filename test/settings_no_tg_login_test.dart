@@ -55,11 +55,13 @@ void main() {
   testWidgets('设置首页全部分类无电报/TG 登入字样', (tester) async {
     await pumpSettings(tester);
 
-    // 首页是可滚动分类列表：逐段下滚收集全部可见文案再断言。
+    // 首页是可滚动分类区：逐段下滚收集全部可见文案再断言。
+    // （件五改版后首页是 SingleChildScrollView＋Wrap 网格卡、
+    // 不是 ListView，拖拽目标随现行结构取 Scrollable。）
     final seen = <String>{};
     for (var i = 0; i < 12; i++) {
       seen.addAll(visibleTexts(tester));
-      await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
       await tester.pumpAndSettle();
     }
     seen.addAll(visibleTexts(tester));

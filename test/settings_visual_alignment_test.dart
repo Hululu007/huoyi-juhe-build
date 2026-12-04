@@ -7,6 +7,7 @@ import 'package:fqapp/pages/library_backup_page.dart';
 import 'package:fqapp/pages/settings_page.dart';
 import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/widgets/home/home_back_button.dart';
+import 'package:fqapp/widgets/xp/xp_dialog.dart';
 import 'package:fqapp/widgets/series_detail/moyi_detail_theme.dart';
 import 'package:fqapp/widgets/settings/settings_widgets.dart';
 import 'package:fqapp/widgets/shelf/shelf_design.dart';
@@ -40,20 +41,21 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder rowOf(String label) =>
-      find.ancestor(of: find.text(label), matching: find.byType(SettingsRow));
+  // 首页分类入口：件五改版后是网格卡（SettingsCategoryCard），
+  // 不再是 SettingsRow 行——祖先按卡找（行只在分类页内）。
+  Finder rowOf(String label) => find.ancestor(
+    of: find.text(label),
+    matching: find.byType(SettingsCategoryCard),
+  );
 
   // 设置页已按魔蚁设计全走深紫底：图标砖、图标、尾部值都用 moyi 值，
   // 不再走 HomePalette 浅色板（旧断言已随魔蚁化失效）。
   testWidgets('设置首页分类行统一使用 moyi 图标砖，尾部值用 moyi 次要字', (tester) async {
     await pumpSettings(tester);
 
-    // 设置首页现 13 个分类行（直播批加「直播设置」时已变 11 但此处
-    // 没跟改、B8 再加「关于」变 12；播放器内嵌改造批按用户令摘除
-    // 「直播设置」整类、播放设置收进播放器内嵌菜单，变 11；导入核心
-    // 批再加「核心库」分类，变 12；变身包 S3 批再加「变身包」分类，
-    // 变 13）。
-    expect(find.byType(SettingsRow), findsNWidgets(13));
+    // 设置首页现 12 个分类卡（件五改网格卡；「变身包」分类已于
+    // 2026-12-05 按用户令摘除，13→12）。
+    expect(find.byType(SettingsCategoryCard), findsNWidgets(12));
     final tile = tester.widget<Container>(
       find.descendant(of: rowOf('外观'), matching: find.byType(Container)).first,
     );
@@ -111,7 +113,9 @@ void main() {
     await tester.tap(find.text('清空历史'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(AlertDialog), findsOneWidget);
+    // 确认框早已换成 XP 皮的 XpAlertDialog（showSettingsConfirmDialog），
+    // 不是原生 AlertDialog——断言随现行外壳走，破坏性红字口径不变。
+    expect(find.byType(XpAlertDialog), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '清空'), findsOneWidget);
     expect(find.widgetWithText(TextButton, '清空'), findsNothing);
     final confirm = tester.widget<FilledButton>(
@@ -123,7 +127,7 @@ void main() {
     );
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(XpAlertDialog), findsNothing);
   });
 
   testWidgets('本地接口状态点走 moyi 次要字，局域网开关用 SettingsSwitch', (tester) async {
@@ -138,8 +142,11 @@ void main() {
     // 两处「已停止」都是设计内的状态：本地接口服务 + 本地代理（9978），
     // 各自带自己的状态点（api-status-dot / local-proxy-status-dot）。
     expect(find.text('已停止'), findsNWidgets(2));
-    // 两个开关也都是设计内的：局域网共享开关 + 本地代理开关。
-    expect(find.byType(SettingsSwitch), findsNWidgets(2));
+    // 开关都是设计内的 SettingsSwitch：局域网共享 + 本地代理两个
+    // 卡内开关之外，网络区后来又加了智能去广告 / GitHub 镜像回退 /
+    // 加密 DNS 三行同款开关（_netSwitchRow），首屏能建出几个随
+    // 视口走——只断言至少两个在位、全是 SettingsSwitch 口径。
+    expect(find.byType(SettingsSwitch), findsAtLeastNWidgets(2));
     expect(find.byType(HomeBackButton), findsOneWidget);
     final dot = tester.widget<Container>(
       find.byKey(const ValueKey('api-status-dot')),
