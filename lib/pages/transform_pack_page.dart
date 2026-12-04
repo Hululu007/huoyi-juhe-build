@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../services/transform/huoyi_pack.dart';
 import '../services/transform/transform_manager.dart';
 import '../services/transform/transform_pack.dart';
 
@@ -190,8 +189,6 @@ class _PackTile extends StatelessWidget {
   }
 }
 
-/// 已知包登记表（页面与管理器共用同一份）。
-List<TransformPackManifest> get knownTransformPacks => [
-  builtinPackManifest,
-  huoyiPackManifest,
-];
+/// 已知包登记表（页面与管理器共用同一份）。火蚁包已按
+/// 用户令撤下（2026-12-04「不要 moyi 了」），只剩内置包。
+List<TransformPackManifest> get knownTransformPacks => [builtinPackManifest];

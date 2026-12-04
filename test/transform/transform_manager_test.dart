@@ -261,6 +261,36 @@ void main() {
     expect(market2.ownerPackId, 'huoyi');
   });
 
+  test('已下架包的存量账面：恢复时回落内置、不抛错', () async {
+    // 火蚁包已撤下（2026-12-04 用户令）：老账面若还记着
+    // huoyi 生效，新版只登记内置包——恢复不许卡死启动。
+    final dir = Directory('${root.path}/transform');
+    await dir.create(recursive: true);
+    await File('${dir.path}/transform_state.json').writeAsString(
+      jsonEncode({
+        'activePackId': 'huoyi',
+        'iconAlias': 'IconHuoyiAlias',
+        'appliedAtIso': '2026-12-04T00:00:00.000',
+      }),
+    );
+    final settings2 = TransformSettingsStore(
+      supportDirectory: () async => root,
+    );
+    final market2 = TransformMarketBinding();
+    final manager2 = TransformManager(
+      coreGateway: gateway,
+      settingsStore: settings2,
+      marketBinding: market2,
+      iconSwitcher: icons,
+      supportDirectory: () async => root,
+      knownPacks: [builtinPackManifest],
+    );
+    await manager2.restoreFromJournal();
+    expect(manager2.currentState.activePackId, builtinPackId);
+    expect(manager2.currentState.isTransformed, isFalse);
+    expect(market2.ownerPackId, builtinPackId);
+  });
+
   test('本地网关：真暂存一颗夹具芯并能清', () async {
     // S2 起网关不再自建暂存区：暂存＝入核心账本受管目录，构造改
     // 注入账本实例（账本的支持目录指到本测试的临时根）。

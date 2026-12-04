@@ -12,7 +12,6 @@ import '../player_menu_preferences.dart';
 import '../player_preferences.dart';
 import '../site_health.dart';
 import 'core_gateway.dart';
-import 'huoyi_pack.dart';
 import 'settings_account.dart';
 import 'transform_icon_switcher.dart';
 import 'transform_manager.dart';
@@ -94,7 +93,9 @@ class TransformRuntime {
         settingsStore: store,
         marketBinding: marketBinding,
         iconSwitcher: MethodChannelTransformIconSwitcher(),
-        knownPacks: [builtinPackManifest, huoyiPackManifest],
+        // 火蚁包已按用户令撤下（2026-12-04「不要 moyi
+        // 了」）：只登记内置包，变身页不再有火蚁选项。
+        knownPacks: [builtinPackManifest],
         onSettingsAccountChanged: () => hub.syncWithSettingsStore(store),
       ),
       store,

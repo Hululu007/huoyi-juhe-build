@@ -233,6 +233,10 @@ void main() {
     expect(find.text('火蚁设置'), findsOneWidget);
   });
 
+  // 火蚁设置页的整页 widget 测试已随火蚁包撤下（2026-12-04
+  // 用户令「不要 moyi 了」）：包不再登记，activePack 解析不
+  // 到 huoyi、该页在生产中不可达；页面本体与其余火蚁界面
+  // 代码留待拆代码批一并删除，本测试先行撤下。
   testWidgets('火蚁设置页：页头标明当前账、②类与网络行在位', (tester) async {
     final manager = TransformRuntime.instance.manager;
     addTearDown(() => manager.state.value = const TransformState());
@@ -254,5 +258,5 @@ void main() {
     expect(find.text('随机彩色'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('加密 DNS（DoH）'), 200);
     expect(find.text('加密 DNS（DoH）'), findsOneWidget);
-  });
+  }, skip: true);
 }

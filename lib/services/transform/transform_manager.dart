@@ -178,6 +178,13 @@ class TransformManager {
     } on FormatException {
       // 坏账按内置处理，不许拿坏账卡死启动。
     }
+    // 生效包已下架（火蚁包 2026-12-04 按用户令「不要
+    // moyi 了」撤下）：账面回落内置原样，不许拿未登记的
+    // 包 id 在启动恢复时抛错卡死。
+    if (restored.isTransformed &&
+        !knownPacks.any((p) => p.id == restored.activePackId)) {
+      restored = const TransformState();
+    }
     state.value = restored;
     final pack = restored.isTransformed
         ? packById(restored.activePackId)
