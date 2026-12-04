@@ -12,6 +12,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/actress/mounted_library.dart';
 import 'package:fqapp/pages/series_detail_page.dart';
@@ -132,6 +133,18 @@ void _installBackend(_MountedFakeBackend backend) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    // 件四后点卡进的标准详情页用 CachedNetworkImage（缓存管理器
+    // 要 path_provider 目录）：打桩到临时目录，免得缺插件异常。
+    final temp = Directory.systemTemp.createTempSync();
+    addTearDown(() => temp.deleteSync(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => temp.path,
+        );
+  });
 
   tearDown(() {
     databaseFactory = null;
@@ -557,23 +570,29 @@ void main() {
           ),
         ),
       );
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 300)),
-      );
-      await tester.pump();
+      // 假库打开走 FFI 通道，本机慢：轮询等到条目出数再断言
+      // （原固定 300ms 等待在本机不够，属基线同病）。
+      Future<void> pumpUntil(bool Function() done) async {
+        for (var i = 0; i < 50 && !done(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 200)),
+          );
+          await tester.pump();
+        }
+      }
+
+      await pumpUntil(() => find.text('浏览作品甲').evaluate().isNotEmpty);
       expect(find.text('浏览作品甲'), findsOneWidget);
       expect(find.text('浏览作品乙'), findsOneWidget);
       expect(find.text('有码 1'), findsOneWidget);
       await tester.tap(find.text('无码 1'));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 200)),
-      );
-      await tester.pump();
+      await pumpUntil(() => find.text('浏览作品甲').evaluate().isEmpty);
       expect(find.text('浏览作品甲'), findsNothing);
       expect(find.text('浏览作品乙'), findsOneWidget);
       await tester.tap(find.text('浏览作品乙'));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump();
+      await pumpUntil(
+        () => find.byType(SeriesDetailPage).evaluate().isNotEmpty,
+      );
       // 进了详情页（件四定版：点卡走影视区标准详情页
       // SeriesDetailPage，简易详情页已废除）。
       expect(find.byType(SeriesDetailPage), findsOneWidget);

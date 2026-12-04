@@ -129,7 +129,29 @@ Future<void> openMountedLibraryDetail(
         onPlayEpisode: (index) =>
             unawaited(support.playEpisode(context, index)),
         siteDetailLoader: (_) => support.loadSiteDetail(),
-        filmFillLoader: filmFillLoader,
+        // 番号补全通道：挂载补全的结果优先；挂载侧什么都
+        // 没补到时回落标准页原生的番号补全（同一通道的
+        // 既有行为，不另造一套）。
+        filmFillLoader:
+            filmFillLoader ??
+            (code, meta) async {
+              final mounted = await support.loadFill();
+              final mountedEmpty =
+                  mounted.maker.isEmpty &&
+                  mounted.director.isEmpty &&
+                  mounted.cast.isEmpty &&
+                  mounted.stills.isEmpty &&
+                  mounted.synopsis.isEmpty &&
+                  mounted.releaseDate.isEmpty &&
+                  mounted.score.isEmpty &&
+                  mounted.cover.isEmpty;
+              if (!mountedEmpty || code.isEmpty) return mounted;
+              try {
+                return await fillFilmDetailByCode(code: code, codeMeta: meta);
+              } catch (_) {
+                return mounted;
+              }
+            },
       ),
     ),
   );
@@ -229,19 +251,70 @@ class MountedDetailSupport {
   }
 
   /// 标准页 siteDetailLoader 的产出：先跑按需补全，再把
-  /// 覆盖层映射成标准页的影视详情三件（简介/附加信息/
-  /// 剧照）。补全全链失败时只缺信息、不报错。
+  /// 覆盖层按标准页认的字段词表映射过去（actress=演员行、
+  /// tags/category=分类片、director=导演、year=状态行、
+  /// source=线路名、synopsis=简介、stills=剧照）——标准页
+  /// 只读这套词表，通用附加行不经此通道（走 [loadFill]
+  /// 的信息卡通道）。补全全链失败时只缺信息、不报错。
   Future<FilmSiteDetail> loadSiteDetail() async {
     await loadOverlay();
     final overlay = await enrich();
+    final info = {for (final row in overlay.extraInfo) row.$1: row.$2};
+    final lineNames = <String>{
+      for (final episode in currentItem.episodes)
+        if (episode.sourceLabel.trim().isNotEmpty) episode.sourceLabel.trim(),
+    };
     return FilmSiteDetail(
       synopsis: overlay.synopsis,
       extra: {
-        for (final row in overlay.extraInfo) row.$1: row.$2,
-        if (overlay.dateText.isNotEmpty) '发行日期': overlay.dateText,
-        if (overlay.scoreText.isNotEmpty)
-          '评分': overlay.scoreText.replaceFirst(RegExp(r'^评分\s*'), ''),
+        'category': item.category,
+        if (overlay.cast.isNotEmpty)
+          'actress': overlay.cast.map((actor) => actor.name).join('、'),
+        if (overlay.tags.isNotEmpty) 'tags': overlay.tags.join(','),
+        if ((info['导演'] ?? '').isNotEmpty) 'director': info['导演']!,
+        if (overlay.dateText.isNotEmpty)
+          'year': overlay.dateText.length >= 4
+              ? overlay.dateText.substring(0, 4)
+              : overlay.dateText,
+        if (lineNames.isNotEmpty) 'source': lineNames.join(','),
       },
+      stills: overlay.stills,
+    );
+  }
+
+  /// 标准页 filmFillLoader 的产出（信息卡通道：番号/发行
+  /// 日期/制作商/评分/导演/演员/标签/剧照）：把挂载补全
+  /// 的结果按 FilmDetailFill 的形状交出去。页面只在标题/
+  /// 备注里提到番号时才调这条通道，调不到时信息卡不出、
+  /// 其余资料走 [loadSiteDetail] 通道照常（与标准页对
+  /// 无番号条目自身的既有行为一致）。
+  Future<FilmDetailFill> loadFill() async {
+    await loadOverlay();
+    final overlay = await enrich();
+    final info = {for (final row in overlay.extraInfo) row.$1: row.$2};
+    var score = '';
+    var scoreCount = 0;
+    final scoreMatch = RegExp(
+      r'([0-9]+(?:\.[0-9]+)?)\s*(?:（共\s*([0-9]+)\s*人评分）)?',
+    ).firstMatch(overlay.scoreText);
+    if (scoreMatch != null) {
+      score = scoreMatch.group(1) ?? '';
+      scoreCount = int.tryParse(scoreMatch.group(2) ?? '') ?? 0;
+    }
+    return FilmDetailFill(
+      code: _code ?? '',
+      cover: overlay.cover ?? '',
+      synopsis: overlay.synopsis,
+      cast: [
+        for (final actor in overlay.cast)
+          FilmFillCast(name: actor.name, avatar: actor.avatar),
+      ],
+      director: info['导演'] ?? '',
+      maker: info['制作商'] ?? info['厂商'] ?? '',
+      releaseDate: overlay.dateText,
+      score: score,
+      scoreCount: scoreCount,
+      tags: overlay.tags,
       stills: overlay.stills,
     );
   }

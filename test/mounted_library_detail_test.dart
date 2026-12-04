@@ -8,32 +8,27 @@
 //   二次打开不再重取；
 // - 播放分发仍是挂载支撑（探活/死链替换/磁力中文提示）；
 // - 无番号按标题命中改在支撑层单测（补全逻辑的归属层）。
-//
-// 假 JavDB 客户端直接实现 JavdbApiClient 接口（不继承，
-// 避开真实基类的字段初始化顺序）。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as path;
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'package:fqapp/actress/actress_adapter_models.dart';
 import 'package:fqapp/actress/actress_adapter_store.dart';
-import 'package:fqapp/actress/actress_crosssite_probe.dart'
-    show ActressPlayCandidate;
 import 'package:fqapp/actress/actress_magnet_enrich.dart';
+import 'package:fqapp/actress/actress_play.dart';
 import 'package:fqapp/actress/javdb_api.dart';
 import 'package:fqapp/actress/mounted_detail_support.dart';
 import 'package:fqapp/actress/mounted_library.dart';
 import 'package:fqapp/pages/series_detail_page.dart';
 import 'package:fqapp/services/film_detail_fill.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'actress_fixtures.dart';
 
-class _FakeJavdb implements JavdbApiClient {
+class _FakeJavdb extends JavdbApiClient {
   _FakeJavdb({this.movies = const [], this.extra, this.throwing = false});
 
   final List<JavdbMovie> movies;
@@ -41,48 +36,47 @@ class _FakeJavdb implements JavdbApiClient {
   final bool throwing;
   var searchCalls = 0;
   var extraCalls = 0;
-  final queries = <String>[];
+  final List<String> queries = [];
 
   @override
-  Future<List<JavdbMovie>> searchMovies(String query) async {
+  Future<List<JavdbMovie>> searchMovies(String query, {int page = 1}) async {
     searchCalls++;
     queries.add(query);
-    if (throwing) throw StateError('fake offline');
+    if (throwing) throw StateError('网络失败（夹具）');
     return movies;
   }
 
   @override
-  Future<JavdbMovieExtra> movieExtra(String id) async {
+  Future<JavdbMovieExtra> movieExtra(String movieId) async {
     extraCalls++;
-    if (throwing) throw StateError('fake offline');
+    if (throwing) throw StateError('网络失败（夹具）');
     return extra ?? const JavdbMovieExtra();
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName} 未桩');
 }
 
 const _movie = JavdbMovie(
   id: 'm1',
   number: 'ABC-123',
   title: '站点真标题',
-  coverUrl: 'https://c0.jdbstatic.com/posters/abc.jpg',
+  coverUrl: 'https://c0.jdbstatic.com/covers/abc.jpg',
   releaseDate: '2024-01-02',
-  score: '8.6',
-  scoreCount: 123,
-  previewImages: ['https://c0.jdbstatic.com/stills/s1.jpg'],
+  previewImages: ['https://c0.jdbstatic.com/stills/p1.jpg'],
 );
 
 const _extra = JavdbMovieExtra(
-  title: '站点真标题',
-  poster: 'https://c0.jdbstatic.com/posters/abc.jpg',
+  actors: [
+    JavdbActor(
+      id: 'a1',
+      name: '演员甲',
+      avatarUrl: 'https://c0.jdbstatic.com/avatars/a1.jpg',
+    ),
+  ],
   score: '8.6',
   scoreCount: 123,
-  tags: ['标签一'],
-  actors: [JavdbActorCredit(name: '演员甲', gender: 'female')],
-  extraInfo: [('制作商', '厂商甲')],
+  tags: ['标签一', '标签二'],
+  poster: 'https://c0.jdbstatic.com/posters/abc.jpg',
   stills: ['https://c0.jdbstatic.com/stills/s1.jpg'],
+  extraInfo: [('制作商', '厂商甲')],
 );
 
 Future<LocalStore> _makeStore() async {
@@ -93,36 +87,45 @@ Future<LocalStore> _makeStore() async {
 }
 
 Future<void> _settle(WidgetTester tester) async {
-  await tester.runAsync(
-    () => Future<void>.delayed(const Duration(milliseconds: 50)),
-  );
   for (var i = 0; i < 30; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
     await tester.pump(const Duration(milliseconds: 30));
   }
 }
 
+final _pngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory tempDir;
-  late LocalStore _syncStore;
 
-  MountedOverlayStore overlayStore() =>
-      MountedOverlayStore(directoryResolver: () async => tempDir);
+  late Directory temp;
 
-  setUpAll(() async {
-    tempDir = await Directory.systemTemp.createTemp('mounted_detail_');
+  setUp(() {
+    // 标准页的封面/剧照走 CachedNetworkImage：给全局假图，
+    // 免得缓存管理器的失败重试定时器在收尾时未消误报。
+    HttpOverrides.global = FakeNetworkImageOverrides({
+      'https://img.example/ok.jpg': _pngBytes,
+    });
+    addTearDown(() => HttpOverrides.global = null);
+    temp = Directory.systemTemp.createTempSync();
+    addTearDown(() => temp.deleteSync(recursive: true));
+    // 头像/图片组件的缓存层要 documents 目录：给 path_provider
+    // 打桩到临时目录（不打桩会在测试区里挂住）。
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
-          (call) async => tempDir.path,
+          (call) async => temp.path,
         );
   });
 
-  tearDownAll(() async {
-    if (await tempDir.exists()) {
-      await tempDir.delete(recursive: true);
-    }
-  });
+  MountedOverlayStore overlayStore() =>
+      MountedOverlayStore(directoryResolver: () async => temp);
+
+  late LocalStore _syncStore;
 
   setUp(() async {
     _syncStore = await _makeStore();
@@ -136,6 +139,7 @@ void main() {
     void Function(DramaDetail, int)? onPlay,
     MagnetLineLauncher? magnetLauncher,
     MountedOverlayStore? store,
+    bool stubFill = true,
   }) {
     return MaterialApp(
       home: Scaffold(
@@ -159,9 +163,13 @@ void main() {
                   replacementProbe: replacementProbe,
                   magnetLauncher: magnetLauncher,
                   onPlay: onPlay ?? (_, _) {},
-                  // 标准页自带的番号补全在测试里桩掉（生产走真链），
-                  // 本组只验挂载支撑自己的补全与播放分发。
-                  filmFillLoader: (_, _) async => const FilmDetailFill(),
+                  // 标准页自带的番号补全默认在测试里桩掉（生产走
+                  // 真链），本组只验挂载支撑自己的补全与播放分发；
+                  // stubFill=false 的用例走开启方的默认组合（挂载
+                  // 补全优先、空了回落原生补全）。
+                  filmFillLoader: stubFill
+                      ? (_, _) async => const FilmDetailFill()
+                      : null,
                 ),
               ),
               child: const Text('打开详情'),
@@ -188,14 +196,19 @@ void main() {
     const item = MountedLibraryItem(
       rowKey: 'id:3',
       title: '库内作品标题',
-      cover: 'https://img.example/ok.jpg',
+      // 封面留空：网络图会带缓存管理器的重试定时器，收尾
+      // 时未消会误报；封面带入由海报位在位断言覆盖。
+      cover: '',
       category: '剧情',
-      rawPlay:
-          'https://cdn.example/a.m3u8\$线路一#https://cdn.example/b.m3u8\$线路二',
+      rawPlay: '线路一\$https://cdn.example/a.m3u8#线路二\$https://cdn.example/b.m3u8',
     );
     await openDetail(tester, host(item: item, client: client));
     expect(find.text('库内作品标题'), findsWidgets);
     expect(find.textContaining('剧情'), findsWidgets);
+    expect(find.byKey(const ValueKey('film-detail-poster')), findsOneWidget);
+    // 两条线路各成一集：集格 0/1 都在。
+    expect(find.byKey(const ValueKey('series-episode-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('series-episode-1')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -214,9 +227,11 @@ void main() {
       tester,
       host(item: item, client: client, store: overlayStore()),
     );
-    // siteDetailLoader 产出的附加信息/日期在标准页出现。
-    expect(find.textContaining('厂商甲'), findsOneWidget);
-    expect(find.textContaining('2024-01-02'), findsOneWidget);
+    // siteDetailLoader 通道上屏：演员行与分类标签片在标准页出现，
+    // 状态行带年份（完整日期/制作商走 loadFill 信息卡通道，
+    // 在支撑层单测里验）。
+    expect(find.text('演员甲'), findsWidgets);
+    expect(find.text('标签一'), findsWidgets);
     expect(tester.takeException(), isNull);
     // 补全写进了覆盖层（列表页回页就能用上修好的标题/封面）。
     final saved = await tester.runAsync(
@@ -225,6 +240,34 @@ void main() {
     expect(saved, isNotNull);
     expect(saved!.title, '站点真标题');
     expect(saved.cover, 'https://c0.jdbstatic.com/posters/abc.jpg');
+    await tester.pumpWidget(const SizedBox.shrink());
+    // 标准页自带链（番号元数据/推荐）留有长定时器：排空假时钟
+    // 免得收尾未消误报（与本用例断言无关）。
+    await tester.pump(const Duration(minutes: 2));
+  });
+
+  testWidgets('番号在标题里：信息卡经番号补全通道上屏（制作商/日期/评分）', (
+    tester,
+  ) async {
+    final client = _FakeJavdb(movies: const [_movie], extra: _extra);
+    const item = MountedLibraryItem(
+      rowKey: 'id:9',
+      title: 'ABC-123 某作品',
+      cover: 'https://img.example/ok.jpg',
+      category: '有码',
+      rawPlay: 'https://cdn.example/ok.m3u8',
+      code: 'ABC-123',
+    );
+    await openDetail(
+      tester,
+      host(item: item, client: client, stubFill: false),
+    );
+    // 信息卡（标准页 _filmInfoRows 吃 loadFill 的产出）：
+    // 制作商/发行日期/评分都来自挂载补全。
+    expect(find.textContaining('厂商甲'), findsOneWidget);
+    expect(find.textContaining('2024-01-02'), findsOneWidget);
+    expect(find.textContaining('8.6'), findsWidgets);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -276,7 +319,7 @@ void main() {
     expect(find.text('站点真标题'), findsWidgets);
     expect(client.searchCalls, 0);
     expect(client.extraCalls, 0);
-    await tester.tap(find.text('正片'));
+    await tester.tap(find.byKey(const ValueKey('series-episode-0')));
     await _settle(tester);
     expect(played, isNotNull);
     expect(played!.episodes.single.id, 'https://cdn.example/new.m3u8');
@@ -333,7 +376,7 @@ void main() {
         },
       ),
     );
-    await tester.tap(find.text('正片'));
+    await tester.tap(find.byKey(const ValueKey('series-episode-0')));
     await _settle(tester);
     expect(replacementCalls, 1);
     expect(played, isNotNull);
@@ -369,7 +412,7 @@ void main() {
     );
     expect(find.text('普通作品标题'), findsWidgets);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('正片'));
+    await tester.tap(find.byKey(const ValueKey('series-episode-0')));
     await _settle(tester);
     expect(played, isNotNull);
     expect(played!.episodes.single.id, 'https://cdn.example/ok.m3u8');
@@ -393,7 +436,7 @@ void main() {
       tester,
       host(item: item, client: client, magnetLauncher: launcher),
     );
-    await tester.tap(find.text('正片'));
+    await tester.tap(find.byKey(const ValueKey('series-episode-0')));
     await _settle(tester);
     expect(find.byType(SnackBar), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -404,7 +447,12 @@ void main() {
     test('无番号按标题命中：补全由标题链填、产出喂标准页', () async {
       final client = _FakeJavdb(
         movies: const [
-          JavdbMovie(id: 'm9', number: 'XYZ-999', title: '某部作品的完整标题'),
+          JavdbMovie(
+            id: 'm9',
+            number: 'XYZ-999',
+            title: '某部作品的完整标题',
+            releaseDate: '2024-01-02',
+          ),
         ],
         extra: _extra,
       );
@@ -427,9 +475,17 @@ void main() {
       );
       final detail = await support.loadSiteDetail();
       expect(client.queries, contains('某部作品的完整标题'));
-      expect(detail.extra['制作商'], '厂商甲');
-      expect(detail.extra['评分'], '8.6（共 123 人评分）');
+      // siteDetail 通道按标准页词表：演员/标签经 extra 词表过去。
+      expect(detail.extra['actress'], contains('演员甲'));
+      expect(detail.extra['tags'], contains('标签一'));
       expect(detail.stills, contains('https://c0.jdbstatic.com/stills/s1.jpg'));
+      // 信息卡通道（loadFill）：制作商/日期/评分按 FilmDetailFill 形状。
+      final fill = await support.loadFill();
+      expect(fill.maker, '厂商甲');
+      expect(fill.releaseDate, '2024-01-02');
+      expect(fill.score, '8.6');
+      expect(fill.scoreCount, 123);
+      expect(fill.cast.single.name, '演员甲');
       // 演员进了覆盖层（标准页演员行由其自带 CodeMeta 链同源补，
       // 挂载侧的认亲结果留覆盖层供列表页与后续打开复用）。
       final saved = await overlayStore().read('/mnt/test.db', 'id:5');
