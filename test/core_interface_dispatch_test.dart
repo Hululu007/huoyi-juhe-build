@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fqapp/src/rust/api.dart' as rust;
+import 'package:fqapp/src/rust/api_dispatch.dart' as rust;
 import 'package:fqapp/src/rust/core_interface.dart';
 
 void main() {

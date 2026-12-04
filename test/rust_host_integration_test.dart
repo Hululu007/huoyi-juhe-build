@@ -8,7 +8,7 @@ import 'package:fqapp/services/api_client.dart';
 import 'package:fqapp/services/backend_service.dart';
 import 'package:fqapp/services/backend_transport.dart';
 import 'package:fqapp/services/episode_source_cache.dart';
-import 'package:fqapp/src/rust/api.dart' as rust;
+import 'package:fqapp/src/rust/api_dispatch.dart' as rust;
 import 'package:fqapp/src/rust/frb_generated.dart';
 
 /// Real Dart -> flutter_rust_bridge -> Rust integration against the host build

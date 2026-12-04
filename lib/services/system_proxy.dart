@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import '../src/rust/api.dart' as rust;
+import '../src/rust/api_dispatch.dart' as rust;
 import 'app_log.dart';
 import 'jar_bridge.dart';
 import 'platform_channel.dart';

@@ -6,7 +6,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
-import '../src/rust/api.dart' as rust;
+import '../src/rust/api_dispatch.dart' as rust;
 import '../src/rust/core_interface.dart';
 import '../src/rust/frb_generated.dart';
 import '../src/rust/frb_generated_upstream.dart';
