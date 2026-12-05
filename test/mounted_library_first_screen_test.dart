@@ -78,9 +78,6 @@ class _GatedBackend {
 
   var _nextId = 0;
 
-  String _tableOf(String sql) =>
-      RegExp(r'FROM "([^"]+)"').allMatches(sql).lastOrNull?.group(1) ?? '';
-
   List<Map<String, Object?>> _respond(String sql, List<Object?> args) {
     final upper = sql.toUpperCase();
     if (upper.contains('SQLITE_MASTER')) {
