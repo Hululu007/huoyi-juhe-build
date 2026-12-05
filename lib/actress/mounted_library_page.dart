@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
+import 'actress_foreign_db.dart';
 import 'mounted_detail_support.dart';
 import 'mounted_library.dart';
 import 'mounted_library_detail_page.dart';
@@ -97,6 +98,13 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
   Map<String, MountedRowOverlay> _overlays = const {};
   bool _loadingMore = false;
 
+  /// 搜索词（2026-12-05 接手批）：番号/标题/女优名三面可搜——读取
+  /// 器的 items 本就按「标题/番号」两列 LIKE，女优名在标题里（丽影
+  /// 族标题末尾带「- 名字」），所以一个框就三面都能命中。
+  String _query = '';
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+
   /// 整页（首屏/切分类）加载中：为真时列表区出转圈，不出
   /// 「这个分类下没有作品」——那句只在加载完成且确实为空
   /// 时才许出（2026-12-04 用户录屏令：切分类先闪空态再出
@@ -119,6 +127,8 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchDebounce?.cancel();
+    _searchController.dispose();
     unawaited(_reader?.close() ?? Future<void>.value());
     super.dispose();
   }
@@ -208,6 +218,7 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
             category: _selectedCategory,
             offset: reset ? 0 : _items.length,
             limit: _pageSize,
+            query: _query,
           )
           .timeout(_openTimeout);
       if (!mounted) return;
@@ -239,6 +250,29 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
     if (position.pixels >= position.maxScrollExtent - 480) {
       unawaited(_loadPage(reset: false));
     }
+  }
+
+  /// 搜索防抖：输入停 320ms 再查，免得每敲一个字都全表 LIKE。
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 320),
+      () => unawaited(_runSearch(value)),
+    );
+  }
+
+  Future<void> _runSearch(String value) async {
+    final text = value.trim();
+    if (text == _query) return;
+    setState(() {
+      _query = text;
+      _items = const [];
+      _hasMore = true;
+      _pageLoading = true;
+    });
+    await _loadPage(reset: true);
+    if (!mounted) return;
+    setState(() => _pageLoading = false);
   }
 
   Future<void> _selectCategory(String? category) async {
@@ -309,6 +343,40 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+          child: TextField(
+            controller: _searchController,
+            onChanged: _onSearchChanged,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '搜番号 / 标题 / 女优名',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        _searchController.clear();
+                        unawaited(_runSearch(''));
+                      },
+                    ),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+        if (_reader != null && _reader!.foreignLabel.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Text(
+              '外来库 · ${_reader!.foreignLabel}（原库未改动）',
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
         if (_categories.isNotEmpty)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -373,6 +441,12 @@ class _MountedWorkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 女优名（2026-12-05 接手批三方关联）：丽影族把女优写在标题末段
+    // （「- 名字」）或做成「XX专辑」分类，这里提到卡片上；详情页搜
+    // 索框用同一个名字就能把她的作品全筛出来。
+    final actress =
+        actressNameFromTitle(item.displayTitle) ??
+        actressNameFromCategory(item.category);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -395,6 +469,16 @@ class _MountedWorkCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, height: 1.25),
           ),
+          if (actress != null)
+            Text(
+              '👤 $actress',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
           if (item.category.isNotEmpty)
             Text(
               item.category,

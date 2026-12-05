@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'actress_foreign_db.dart';
 import 'actress_generic_db.dart';
 import 'missav_categories.dart';
 import 'mounted_open_profile.dart';
@@ -792,11 +793,23 @@ class MountedLibraryReader {
     this._cachedCategories,
     this._cachedTotalCount,
     this.profileBacked = false,
+    this.foreignLabel = '',
+    this.dedupePerWork = false,
   }) : _profileStore = profileStore ?? MountedOpenProfileStore.instance;
 
   final Database _db;
   final GenericDbTableMapping _mapping;
   final bool _useRowId;
+
+  /// 外来格式中文名（2026-12-05 接手批）：命中外来指纹时非空
+  /// （如「丽影库族（苹果CMS六列）」），通用探测与自家库为空。页面
+  /// 只在有值时显示一行来源说明，不改任何读取行为。
+  final String foreignLabel;
+
+  /// 同一部片在库里多行（爬虫成果库每条线路一行）时为真：列表与
+  /// 计数按「标题＋番号」去重成作品，多行线路取第一条做代表（详情
+  /// 页再按需补全）。自家库与丽影族为假，口径与改前一致。
+  final bool dedupePerWork;
 
   /// 本次打开是否走了打开档案直连（没探结构）：测试与诊断
   /// 用，页面不读它。
@@ -916,6 +929,19 @@ class MountedLibraryReader {
           sizeBytes: stampSizeBytes,
           mtimeMs: stampMtimeMs,
         )) {
+      // 档案直连不探结构（快），但外来格式的标签与去重标记要从指纹
+      // 补回来：档案里只存映射，不存这两样。
+      var label = '';
+      var dedupe = false;
+      try {
+        final foreign = matchForeignLibrary(await readForeignTables(db));
+        if (foreign != null) {
+          label = foreign.label;
+          dedupe = foreign.dedupePerWork;
+        }
+      } catch (_) {
+        // 补不到就按通用口径开，不挡打开。
+      }
       return MountedOpenResult.ok(
         MountedLibraryReader._(
           db,
@@ -929,10 +955,42 @@ class MountedLibraryReader {
           cachedCategories: profile.categories,
           cachedTotalCount: profile.totalCount,
           profileBacked: true,
+          foreignLabel: label,
+          dedupePerWork: dedupe,
         ),
       );
     }
     try {
+      // 外来库兼容（2026-12-05 接手批）：先按指纹注册表认外来格式
+      // （自家库/合并库/瘦身库一律不接管，走下面的通用探测，行为与
+      // 改前一字不变）。认出来就直接用它的字段映射开读，不转库、
+      // 不改文件。
+      final tables = await readForeignTables(db);
+      final foreign = matchForeignLibrary(tables);
+      if (foreign != null) {
+        final mapping = buildForeignMapping(foreign, tables);
+        var useRowId = true;
+        try {
+          await db.rawQuery(
+            'SELECT rowid FROM ${_quoteIdent(mapping.table)} LIMIT 0',
+          );
+        } catch (_) {
+          useRowId = false;
+        }
+        final reader = MountedLibraryReader._(
+          db,
+          mapping,
+          useRowId,
+          filePath: filePath,
+          profileStore: store,
+          stampSizeBytes: stampSizeBytes,
+          stampMtimeMs: stampMtimeMs,
+          foreignLabel: foreign.label,
+          dedupePerWork: foreign.dedupePerWork,
+        );
+        await reader._persistResults();
+        return MountedOpenResult.ok(reader);
+      }
       final schema = await probeGenericDbSchema(db);
       final works = schema.worksTable;
       if (works == null) {
@@ -940,7 +998,7 @@ class MountedLibraryReader {
         await store.remove(filePath);
         return MountedOpenResult.failed(
           '这个数据库里没找到能认的视频列表：要有「标题」和「播放链接」'
-          '两类字段的表才行',
+          '两类字段的表才行。${describeForeignTables(tables)}',
         );
       }
       var useRowId = works.idColumn == null;
@@ -999,6 +1057,7 @@ class MountedLibraryReader {
   }
 
   String get _orderExpr {
+    if (dedupePerWork) return '__mk ASC';
     final id = _mapping.idColumn;
     if (id != null) return '${_quoteIdent(id)} ASC';
     if (_useRowId) return 'rowid ASC';
@@ -1051,11 +1110,21 @@ class MountedLibraryReader {
     }
     try {
       final where = _categoryWhere(category);
-      final rows = await _db.rawQuery(
-        'SELECT COUNT(*) AS c FROM ${_quoteIdent(_mapping.table)}'
-        '${where.$1}',
-        where.$2,
-      );
+      final String sql;
+      if (dedupePerWork && _titleColumn != null) {
+        // 爬虫成果库一部片一条线路一行：按「标题＋番号」折成作品再数。
+        final titleCol = _quoteIdent(_titleColumn!);
+        final codeCol = _codeColumn;
+        sql =
+            'SELECT COUNT(*) AS c FROM (SELECT 1 FROM '
+            '${_quoteIdent(_mapping.table)}${where.$1} '
+            'GROUP BY $titleCol'
+            '${codeCol != null ? ', ${_quoteIdent(codeCol)}' : ''})';
+      } else {
+        sql = 'SELECT COUNT(*) AS c FROM ${_quoteIdent(_mapping.table)}'
+            '${where.$1}';
+      }
+      final rows = await _db.rawQuery(sql, where.$2);
       final value = (rows.first['c'] as num?)?.toInt() ?? 0;
       if (isTotal) {
         _cachedTotalCount = value;
@@ -1092,7 +1161,8 @@ class MountedLibraryReader {
     final idCol = _mapping.idColumn;
     final select = <String>[
       if (idCol != null) '${_quoteIdent(idCol)} AS __mk',
-      if (idCol == null && _useRowId) 'rowid AS __mk',
+      if (idCol == null && _useRowId)
+        dedupePerWork ? 'MIN(rowid) AS __mk' : 'rowid AS __mk',
       '${_quoteIdent(titleCol)} AS __title',
       if (coverCol != null) '${_quoteIdent(coverCol)} AS __cover',
       if (categoryCol != null) '${_quoteIdent(categoryCol)} AS __cat',
@@ -1116,9 +1186,13 @@ class MountedLibraryReader {
       whereArgs.addAll([for (final _ in likeCols) like]);
     }
     try {
+      final groupBy = dedupePerWork
+          ? ' GROUP BY ${_quoteIdent(titleCol)}'
+                '${codeCol != null ? ', ${_quoteIdent(codeCol)}' : ''}'
+          : '';
       final rows = await _db.rawQuery(
         'SELECT ${select.join(', ')} FROM ${_quoteIdent(_mapping.table)}'
-        '$whereSql ORDER BY $_orderExpr LIMIT ? OFFSET ?',
+        '$whereSql$groupBy ORDER BY $_orderExpr LIMIT ? OFFSET ?',
         [...whereArgs, limit, offset],
       );
       return [

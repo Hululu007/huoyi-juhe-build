@@ -15,6 +15,8 @@ import 'actress_db_import.dart';
 import 'actress_db_source.dart';
 import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
+import 'actress_foreign_db.dart';
+import 'actress_foreign_host_dialog.dart';
 import 'actress_magnet_library.dart';
 import 'import_job_service.dart';
 import 'mounted_library.dart';
@@ -387,6 +389,26 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
     await _refreshMounts();
   }
 
+  /// 「更换播放源码链接」（2026-12-05 接手批）：外来库的播放域名会
+  /// 过期，按在线库现用域名整批换 host。默认值取在线库域名，用户
+  /// 也能自己填。
+  Future<void> _changePlayHost(MountedLibraryEntry entry) async {
+    final changed = await showForeignHostDialog(
+      context,
+      dbPath: entry.path,
+      libraryName: entry.name,
+      latestHostLoader: () async {
+        final path = await _source.importedDbPath();
+        if (path.isEmpty) return null;
+        return latestOnlinePlayHost(path);
+      },
+    );
+    if (!mounted || !changed) return;
+    // 换过域名的库：打开档案的文件戳已经变了，重探一次，界面状态跟着
+    // 刷新（分类/计数缓存也一并重置）。
+    await _refreshMounts();
+  }
+
   Future<void> _unmountEntry(MountedLibraryEntry entry) async {
     if (_mountBusy) return;
     setState(() => _mountBusy = true);
@@ -495,6 +517,12 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
                       ],
                     ),
                   ),
+                ),
+                TextButton(
+                  onPressed: _mountBusy
+                      ? null
+                      : () => unawaited(_changePlayHost(entry)),
+                  child: const Text('换域名', style: TextStyle(fontSize: 12)),
                 ),
                 TextButton(
                   onPressed: _mountBusy
