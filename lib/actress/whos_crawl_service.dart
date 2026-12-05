@@ -103,6 +103,7 @@ class WhosCrawlState {
     bool? paused,
     bool clearError = false,
     bool clearMergeResult = false,
+    bool clearMessage = false,
   }) {
     return WhosCrawlState(
       runState: runState ?? this.runState,
@@ -110,7 +111,7 @@ class WhosCrawlState {
       currentPhase: currentPhase ?? this.currentPhase,
       runDone: runDone ?? this.runDone,
       runTotal: runTotal ?? this.runTotal,
-      message: message ?? this.message,
+      message: clearMessage ? null : (message ?? this.message),
       error: clearError ? null : (error ?? this.error),
       mergeResult: clearMergeResult ? null : (mergeResult ?? this.mergeResult),
       saveDir: saveDir ?? this.saveDir,
@@ -134,7 +135,7 @@ class WhosCrawlService {
     ImportForegroundBridge? foreground,
     WhosSpiderClientResolver? spiderClientResolver,
     this.workerCount = 3,
-  }) : _fetcher = fetcher ?? ValidatorWhosFetcher(),
+  }) : _fetcher = fetcher ?? MultiChannelWhosFetcher(),
        _executorFactory = executorFactory ?? sqfliteWhosDbExecutorFactory,
        _exportStoreFactory =
            exportStoreFactory ?? sqfliteWhosExportStoreFactory,
@@ -145,9 +146,9 @@ class WhosCrawlService {
            ((siteId) => SourceRegistry.instance.clientFor(siteId)),
        _foreground = foreground ?? MethodChannelImportForegroundBridge(),
        _activeWorkerCount = workerCount {
-    // 重试过程如实进日志框（502 不许静默重试）。
+    // 重试过程如实进日志框（取不到不许静默重试）。
     final f = _fetcher;
-    if (f is ValidatorWhosFetcher) {
+    if (f is MultiChannelWhosFetcher) {
       f.onAttemptLog = _log;
     }
   }
@@ -201,9 +202,9 @@ class WhosCrawlService {
 
   String _noNetworkMessage() {
     final host = Uri.tryParse(_baseUrl)?.host ?? _baseUrl;
-    return '取不到页面：$host 的页面要经 validator.nu 转取，当前连续多次失败'
-        '（多半是网络不通或没有梯子）。已爬的都存好了，网络恢复后点「继续爬取」'
-        '会从断点接着爬。';
+    return '取不到页面：$host 的页面要经代取通道转取，几条通道当前连续多次失败'
+        '（多半是网络不通、没有梯子，或代取通道暂时不可用）。已爬的都存好了，'
+        '网络恢复后点「继续爬取」会从断点接着爬。';
   }
 
   void _log(String line) {
@@ -392,6 +393,9 @@ class WhosCrawlService {
     _activeWorkerCount = settings.effectiveThreadCount;
     _consecutiveFailures = 0;
     _failedTasks = 0;
+    _phaseProgress.clear();
+    _runDone = 0;
+    _runTotal = 0;
     final store = await _openStore();
     _setState(
       state.value.copyWith(
@@ -403,11 +407,21 @@ class WhosCrawlService {
         paused: false,
         clearError: true,
         clearMergeResult: true,
+        // 上一轮的收尾文案（如「已取消…」）不许带进新一轮：
+        // 否则进度区会出现旧轮「已取消」与新轮「正在爬取」并存。
+        clearMessage: true,
       ),
     );
+    // 地址标签按登记真实值：专用引擎才拼站根取页、才打站根；
+    // 蜘蛛站的地址在蜘蛛自己手里（登记里的 address 是文件名/
+    // jar 路径、不是网址），不许拿 whos 回落地址冒充它的地址。
+    final targetLabel = settings.targetEngine == WhosCrawlEngine.dedicated
+        ? '${settings.targetSiteName}（$_baseUrl）'
+        : '${settings.targetSiteName}'
+              '（${WhosCrawlEngine.labelOf(settings.targetEngine)}）';
     _log(
       '开始爬取（${_modeLabel(settings)}，并发 $_activeWorkerCount 线程），目标站：'
-      '${settings.targetSiteName}（$_baseUrl），保存到 $saveDir',
+      '$targetLabel，保存到 $saveDir',
     );
     unawaited(
       _foreground.start('正在爬取 whos 女优库', title: '正在爬取 whos 女优库'),
@@ -590,6 +604,19 @@ class WhosCrawlService {
     _runTotal += total;
     _publishProgress(phase);
     _log('—— ${phase.label}：共 $total 项');
+  }
+
+  /// 静默开相位（蜘蛛路专用）：只登记进度、不打「共 N 项」。
+  /// 蜘蛛站没有 whos 那种预知总量——页数要逐分类取了才
+  /// 知道，总数靠 [_phaseGrowTotal] 按实际要取的页逐页
+  /// 实算；硬打一个「共 0 项」是假象（2026-12-05 真机报）。
+  void _phaseBeginSilent(WhosCrawlPhase phase) {
+    _phaseProgress[phase] = WhosPhaseProgress(
+      phase: phase,
+      done: 0,
+      total: 0,
+    );
+    _publishProgress(phase);
   }
 
   void _phaseTick(WhosCrawlPhase phase, [int n = 1]) {
@@ -938,11 +965,16 @@ class WhosCrawlService {
     }
     if (_cancelled) return _finishCancelled();
 
-    _phaseBegin(WhosCrawlPhase.videos, 0);
+    // 相位按蜘蛛接口来：whos 的分段流程（视频列表/详情/演员
+    // 索引…）对蜘蛛站不适用，整段跳过；这一轮就一件事——
+    // 按蜘蛛自己的分类逐页取数，总页数边取边实算，不预设。
+    _log('蜘蛛站不用 whos 的分段流程，这一轮按它的分类逐页取数，进度按实际页数算');
+    _phaseBeginSilent(WhosCrawlPhase.videos);
     var aborted = false;
 
     if (settings.mode == WhosCrawlMode.actress) {
       final name = settings.actressName.trim();
+      _phaseGrowTotal(WhosCrawlPhase.videos, 1);
       List<DramaSiteItem> hits;
       try {
         hits = await client.search(name);
@@ -1000,9 +1032,15 @@ class WhosCrawlService {
           if (aborted) break outer;
           final key = WhosCrawlStore.spiderPageKey(siteId, category.id, page);
           if (store.spiderPagesDone.contains(key)) {
+            // 断点已有的页也计进本轮进度（总数/已完成同步涨，
+            // 不然续跑时进度会长期缩水）。
+            _phaseGrowTotal(WhosCrawlPhase.videos, 1);
+            _phaseTick(WhosCrawlPhase.videos);
             page++;
             continue;
           }
+          // 总页数实算：每要取一页，总数先涨一页，取完再记完成。
+          _phaseGrowTotal(WhosCrawlPhase.videos, 1);
           DramaSiteCatalogPage result;
           try {
             result = await client.catalog(category.id, page);
@@ -1010,6 +1048,7 @@ class WhosCrawlService {
           } catch (error) {
             _consecutiveFailures++;
             _failedTasks++;
+            _phaseTick(WhosCrawlPhase.videos);
             _log(
               '分类「${category.name}」第 $page 页取数失败'
               '（${error.toString().split('\n').first}），不落标记、下轮重取',
@@ -1611,12 +1650,13 @@ class WhosCrawlService {
 
   String _failureText() {
     final f = _fetcher;
-    final failure = f is ValidatorWhosFetcher ? f.lastFailure : null;
+    final failure = f is MultiChannelWhosFetcher ? f.lastFailure : null;
     if (failure == null) return '取页失败';
+    // 日志里只许中文短句：不带服务名、不带英文原文。
     return switch (failure.kind) {
-      WhosFetchFailureKind.badStatus => failure.detail,
+      WhosFetchFailureKind.badStatus => '取页通道暂时不可用',
       WhosFetchFailureKind.network => '网络不通',
-      WhosFetchFailureKind.shielded => '源码过短（可能被盾）',
+      WhosFetchFailureKind.shielded => '页面被拦截或内容为空',
     };
   }
 
